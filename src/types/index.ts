@@ -1,0 +1,40 @@
+export type StrategyStatus =
+  | "UNORGANIZED"
+  | "CANDIDATE"
+  | "REVIEWING"
+  | "VALIDATED"
+  | "REJECTED"
+  | "ARCHIVED";
+
+export type Direction = "LONG" | "SHORT" | "BOTH" | "UNKNOWN";
+
+export interface Strategy {
+  id: number;
+  file_path: string;
+  file_name: string;
+  display_name: string;
+  symbol: string | null;
+  timeframe: string | null;
+  direction: Direction | null;
+  status: StrategyStatus;
+  file_hash: string | null;
+  file_size: number | null;
+  created_at: number;
+  updated_at: number;
+  last_seen_at: number;
+}
+
+export interface SourceFolder {
+  id: number;
+  path: string;
+  name: string;
+  recursive: boolean;
+  enabled: boolean;
+  last_scan_at: number | null;
+}
+
+export interface ScanSummary {
+  added: number;
+  updated: number;
+  scanned: number;
+}

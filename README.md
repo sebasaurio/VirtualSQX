@@ -1,0 +1,84 @@
+# SQX Strategy Organizer
+
+Aplicación de escritorio para Windows que **organiza virtualmente** las
+estrategias generadas con StrategyQuant X **sin mover ni modificar los
+archivos originales**.
+
+```
+        SQX
+         │
+         ▼
+   Physical Files
+         │
+         ▼
+┌─────────────────────┐
+│   SQX Organizer     │
+│                     │
+│ 📥 Unorganized      │
+│ 📁 Virtual Folders  │
+│ ⭐ Collections      │
+│ 🏷 Tags             │
+│ 🔍 Search           │
+└─────────────────────┘
+```
+
+La aplicación organiza la información; Windows conserva los archivos.
+
+## Estado del proyecto
+
+MVP en construcción (V0.1). Funcionalidad actual:
+
+- Añadir carpeta fuente (dónde SQX genera las estrategias).
+- Escanear y detectar archivos de estrategia (`.xml` / `.sqx`), con hash SHA-256 y sin duplicar registros.
+- Vista **Unorganized** + búsqueda básica.
+- Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
+
+Pendiente (roadmap): carpetas virtuales, drag & drop, colecciones, tags,
+file watcher, backup, etc.
+
+## Stack
+
+- **Tauri 2** (ventana, dialogs, packaging) + **Rust** (dominio, aplicación, infraestructura)
+- **React + TypeScript + Vite**, Tailwind CSS, TanStack Query, Zustand
+- **SQLite** (rusqlite)
+
+## Arquitectura
+
+Hexagonal (puertos y adaptadores). El dominio no conoce Tauri, React,
+SQLite ni Windows.
+
+```
+src-tauri/
+├── Cargo.toml            # binario Tauri + workspace raíz
+└── crates/
+    ├── domain/           # entidades, value objects, enums — sin deps externas
+    ├── application/      # casos de uso y puertos (traits)
+    ├── infrastructure/   # adaptadores: SQLite, filesystem, hashing, parser SQX
+    └── shared/           # tipos de error compartidos
+```
+
+## Desarrollo
+
+Requisitos: Node 22+, Rust (MSVC toolchain), [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+
+```sh
+npm install
+npm run tauri dev        # arranca la app de escritorio
+```
+
+Comandos útiles:
+
+```sh
+npm test                 # tests de UI (Vitest)
+npm run lint             # typecheck TS
+cd src-tauri && cargo test --workspace
+cd src-tauri && cargo clippy --workspace --all-targets
+```
+
+## Datos locales
+
+- Base de datos: `%APPDATA%\SQXOrganizer\database.sqlite`
+- Logs: `%APPDATA%\SQXOrganizer\logs\app.log`
+
+Los archivos de estrategia del usuario jamás se almacenan en la carpeta de
+la aplicación.

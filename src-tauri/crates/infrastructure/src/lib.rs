@@ -1,0 +1,14 @@
+//! Adaptadores de infraestructura: SQLite, filesystem Windows, hashing,
+//! parser de metadatos SQX y arranque de la persistencia.
+
+pub mod fs;
+pub mod hasher;
+pub mod sqlite;
+pub mod sqx_parser;
+
+pub use fs::WindowsFileSystem;
+pub use hasher::Sha256Hasher;
+pub use sqlite::{
+    app_data_dir, SqliteSourceFolderRepository, SqliteStore, SqliteStrategyRepository,
+};
+pub use sqx_parser::SqxParserStub;

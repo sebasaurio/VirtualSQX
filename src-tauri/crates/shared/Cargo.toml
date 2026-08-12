@@ -1,0 +1,12 @@
+[package]
+name = "sqx-shared"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+serde = { workspace = true }
+rusqlite = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

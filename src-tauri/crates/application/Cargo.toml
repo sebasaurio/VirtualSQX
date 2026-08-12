@@ -1,0 +1,9 @@
+[package]
+name = "sqx-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sqx-domain = { path = "../domain" }
+sqx-shared = { path = "../shared" }
+serde = { workspace = true }
