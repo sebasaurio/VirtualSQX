@@ -43,6 +43,7 @@ pub trait HasherPort {
 }
 
 /// Parser de metadatos de un archivo de estrategia SQX.
+/// Recibe los bytes crudos del archivo (los `.sqx` son ZIP binarios).
 pub trait SqxParser {
-    fn parse(&self, content: &str) -> Option<StrategyMetadata>;
+    fn parse(&self, bytes: &[u8]) -> Option<StrategyMetadata>;
 }

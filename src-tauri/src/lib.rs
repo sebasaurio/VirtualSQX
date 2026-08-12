@@ -11,7 +11,7 @@ use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Strategy, StrategyStatus};
 use sqx_infrastructure::{
     Sha256Hasher, SqliteSourceFolderRepository, SqliteStore, SqliteStrategyRepository,
-    SqxParserStub, WindowsFileSystem,
+    SqxParserImpl, WindowsFileSystem,
 };
 use sqx_shared::Result;
 use tauri::State;
@@ -53,7 +53,7 @@ fn scan_source_folder(state: State<'_, AppState>, folder_id: i64) -> Result<Scan
 
     let fs = WindowsFileSystem;
     let hasher = Sha256Hasher;
-    let parser = SqxParserStub;
+    let parser = SqxParserImpl;
 
     let mut repo = SqliteStrategyRepository::new(store.conn());
     let summary = use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder)?;

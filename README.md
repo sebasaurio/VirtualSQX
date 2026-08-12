@@ -29,7 +29,8 @@ La aplicación organiza la información; Windows conserva los archivos.
 MVP en construcción (V0.1). Funcionalidad actual:
 
 - Añadir carpeta fuente (dónde SQX genera las estrategias).
-- Escanear y detectar archivos de estrategia (`.xml` / `.sqx`), con hash SHA-256 y sin duplicar registros.
+- Escanear y detectar archivos de estrategia (`.sqx` / `.xml`), con hash SHA-256 y sin duplicar registros.
+- Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe y dirección (Long/Short/Both).
 - Vista **Unorganized** + búsqueda básica.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
@@ -53,7 +54,7 @@ src-tauri/
 └── crates/
     ├── domain/           # entidades, value objects, enums — sin deps externas
     ├── application/      # casos de uso y puertos (traits)
-    ├── infrastructure/   # adaptadores: SQLite, filesystem, hashing, parser SQX
+    ├── infrastructure/   # adaptadores: SQLite, filesystem, hashing, parser SQX (formato ZIP)
     └── shared/           # tipos de error compartidos
 ```
 

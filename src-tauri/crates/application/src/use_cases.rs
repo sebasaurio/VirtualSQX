@@ -87,9 +87,7 @@ pub fn scan_source_folder<
         let meta = fs.meta(&path)?;
         let now = now_unix();
 
-        let parsed = parser
-            .parse(&String::from_utf8_lossy(&bytes))
-            .unwrap_or_default();
+        let parsed = parser.parse(&bytes).unwrap_or_default();
 
         let file_path = path.to_string_lossy().to_string();
         let file_name = path
@@ -286,7 +284,7 @@ mod tests {
 
     struct StubParser;
     impl SqxParser for StubParser {
-        fn parse(&self, _content: &str) -> Option<sqx_domain::strategy::StrategyMetadata> {
+        fn parse(&self, _content: &[u8]) -> Option<sqx_domain::strategy::StrategyMetadata> {
             None
         }
     }

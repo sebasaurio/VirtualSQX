@@ -307,7 +307,7 @@ mod tests {
 
     struct NullParser;
     impl sqx_application::ports::SqxParser for NullParser {
-        fn parse(&self, _c: &str) -> Option<StrategyMetadata> {
+        fn parse(&self, _bytes: &[u8]) -> Option<StrategyMetadata> {
             None
         }
     }
