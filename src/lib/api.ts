@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type {
   Collection,
   DuplicateGroup,
@@ -165,5 +166,17 @@ export const api = {
       title: "Guardar copia de seguridad",
     });
     return picked === null ? null : String(picked);
+  },
+
+  /** Pide una ruta de destino para un archivo CSV y lo escribe. */
+  async saveCsv(filename: string, contents: string): Promise<string | null> {
+    const picked = await save({
+      defaultPath: filename,
+      filters: [{ name: "Hoja de cálculo (CSV)", extensions: ["csv"] }],
+      title: "Exportar estrategias",
+    });
+    if (picked === null) return null;
+    await writeTextFile(String(picked), contents);
+    return String(picked);
   },
 };

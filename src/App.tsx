@@ -3,7 +3,7 @@ import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { Settings } from "lucide-react";
+import { Download, Settings } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
@@ -14,6 +14,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { SortControl } from "./components/SortControl";
 import { Sidebar } from "./components/Sidebar";
 import { StatusFilter } from "./components/StatusFilter";
+import { STATUS_META } from "./components/StatusFilter";
 import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
 import type {
@@ -166,6 +167,27 @@ export default function App() {
     const picked = await api.saveBackupDialog();
     if (!picked) return;
     await api.exportBackup(picked);
+  };
+
+  const exportCsv = async () => {
+    const rows = sortedItems.map((item) => ({
+      nombre: item.strategy.display_name,
+      simbolo: item.strategy.symbol ?? "",
+      timeframe: item.strategy.timeframe ?? "",
+      direccion: item.strategy.direction ?? "",
+      estado: STATUS_META[item.strategy.status]?.label ?? item.strategy.status,
+      carpeta:
+        item.folder_id == null
+          ? "Unorganized"
+          : (folders.find((f) => f.id === item.folder_id)?.name ?? ""),
+      tags: item.tags.join(" | "),
+      notas: item.strategy.notes,
+      archivo: item.strategy.file_path,
+    }));
+    const escape = (v: string) => `"${v.split('"').join('""')}"`;
+    const header = ["nombre", "simbolo", "timeframe", "direccion", "estado", "carpeta", "tags", "notas", "archivo"];
+    const lines = [header.join(","), ...rows.map((r) => header.map((h) => escape(r[h as keyof typeof r])).join(","))];
+    await api.saveCsv(`${folderName.replace(/[^\w-]+/g, "_")}-estrategias.csv`, lines.join("\r\n"));
   };
 
   const moveMutation = useMutation({
@@ -463,6 +485,15 @@ export default function App() {
                       setSortDir(dir);
                     }}
                   />
+                )}
+                {!duplicates && (
+                  <button
+                    onClick={exportCsv}
+                    className="rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
+                    title="Exportar la vista actual a CSV"
+                  >
+                    <Download className="h-4 w-4" />
+                  </button>
                 )}
                 <span className="text-xs text-muted">
                   {duplicates
