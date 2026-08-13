@@ -710,10 +710,15 @@ fn remove_strategy(state: State<'_, AppState>, strategy_id: i64) -> Result<()> {
 }
 
 /// Muestra un archivo en el Explorador de Windows (seleccionado).
+///
+/// Nota: `explorer.exe` parsea su línea de comandos a mano, así que `/select,`
+/// y la ruta deben ir como argumentos separados (si van juntos, rutas con
+/// espacios o comas abren la ubicación equivocada).
 #[tauri::command]
 fn reveal_strategy_in_explorer(file_path: String) -> Result<()> {
     let output = std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{file_path}"))
+        .arg("/select,")
+        .arg(&file_path)
         .spawn()?;
     drop(output);
     Ok(())

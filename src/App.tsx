@@ -676,7 +676,11 @@ export default function App() {
                       ? `${orphanItems.length} huérfanos`
                       : recent
                         ? `${recentItems.length} estrategias`
-                        : `${strategiesQuery.data?.length ?? "…"} estrategias`}
+                        : instrument || broker
+                          ? `${strategiesQuery.data?.length ?? "…"} de ${
+                              statsQuery.data?.total ?? "…"
+                            } estrategias`
+                          : `${strategiesQuery.data?.length ?? "…"} estrategias`}
                 </span>
               </div>
             </header>
@@ -714,6 +718,8 @@ export default function App() {
                     broker={broker}
                     onInstrument={setInstrument}
                     onBroker={setBroker}
+                    filteredCount={strategiesQuery.data?.length}
+                    totalCount={statsQuery.data?.total}
                   />
                 )}
               </div>

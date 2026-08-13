@@ -7,6 +7,10 @@ interface FacetFiltersProps {
   broker: string | null;
   onInstrument: (v: string | null) => void;
   onBroker: (v: string | null) => void;
+  /** Nº de estrategias que cumplen el filtro (para el contador). */
+  filteredCount: number | undefined;
+  /** Total de estrategias de la biblioteca (para el contador). */
+  totalCount: number | undefined;
 }
 
 const selectClass =
@@ -18,6 +22,8 @@ export function FacetFilters({
   broker,
   onInstrument,
   onBroker,
+  filteredCount,
+  totalCount,
 }: FacetFiltersProps) {
   const active = instrument != null || broker != null;
   return (
@@ -49,17 +55,25 @@ export function FacetFilters({
         ))}
       </select>
       {active && (
-        <button
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
-          onClick={() => {
-            onInstrument(null);
-            onBroker(null);
-          }}
-          title="Quitar filtros"
-        >
-          <X className="h-3 w-3" />
-          Quitar
-        </button>
+        <>
+          <span
+            className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent"
+            title="Estrategias que cumplen el filtro de instrumento/broker"
+          >
+            {filteredCount ?? "…"} de {totalCount ?? "…"}
+          </span>
+          <button
+            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
+            onClick={() => {
+              onInstrument(null);
+              onBroker(null);
+            }}
+            title="Quitar filtros"
+          >
+            <X className="h-3 w-3" />
+            Quitar
+          </button>
+        </>
       )}
     </div>
   );
