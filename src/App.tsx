@@ -293,7 +293,10 @@ export default function App() {
   const statusMutation = useMutation({
     mutationFn: ({ strategyId, status }: { strategyId: number; status: StrategyStatus }) =>
       api.setStrategyStatus(strategyId, status),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["strategies"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["strategies"] });
+      queryClient.invalidateQueries({ queryKey: ["library_stats"] });
+    },
   });
 
   const notesMutation = useMutation({
