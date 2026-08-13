@@ -20,7 +20,15 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Collection, LibraryStats, SourceFolder, Tag, VirtualFolder } from "../types";
+import type {
+  Collection,
+  CollectionCount,
+  FolderCount,
+  LibraryStats,
+  SourceFolder,
+  Tag,
+  VirtualFolder,
+} from "../types";
 
 function formatRelative(ts: number | null): string {
   if (!ts) return "nunca";
@@ -61,6 +69,7 @@ interface VirtualFolderRowProps {
   commitRename: () => void;
   cancelRename: () => void;
   onMove: (direction: -1 | 1) => void;
+  count: number;
 }
 
 function VirtualFolderRow({
@@ -71,6 +80,7 @@ function VirtualFolderRow({
   onRename,
   onDelete,
   onMove,
+  count,
   renaming,
   renameValue,
   setRenameValue,
@@ -125,6 +135,9 @@ function VirtualFolderRow({
     >
       <FolderIcon className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-accent" : "text-muted"}`} />
       <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+      <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+        {count}
+      </span>
       <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
         <button
           className="rounded p-0.5 text-muted transition hover:text-accent"
@@ -234,6 +247,7 @@ interface CollectionRowProps {
   onRename: (newName: string) => void;
   onDelete: () => void;
   onMove: (direction: -1 | 1) => void;
+  count: number;
   renaming: boolean;
   renameValue: string;
   setRenameValue: (v: string) => void;
@@ -248,6 +262,7 @@ function CollectionRow({
   onRename,
   onDelete,
   onMove,
+  count,
   renaming,
   renameValue,
   setRenameValue,
@@ -304,6 +319,9 @@ function CollectionRow({
     >
       <Star className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-yellow-400" : "text-yellow-400/70"}`} />
       <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+      <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+        {count}
+      </span>
       <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
         <button
           className="rounded p-0.5 text-muted transition hover:text-accent"
@@ -388,6 +406,7 @@ interface SidebarProps {
   scanningId: number | null;
   scanningAll: boolean;
   stats: LibraryStats | undefined;
+  counts: [FolderCount[], CollectionCount[]] | undefined;
   watching: boolean;
   onToggleWatching: () => void;
 }
@@ -430,6 +449,7 @@ export function Sidebar({
   scanningId,
   scanningAll,
   stats,
+  counts,
   watching,
   onToggleWatching,
 }: SidebarProps) {
@@ -465,6 +485,13 @@ export function Sidebar({
     ? "ring-1 ring-inset ring-accent/50"
     : "";
 
+  const folderCounts = counts?.[0] ?? [];
+  const collectionCounts = counts?.[1] ?? [];
+  const countForFolder = (id: number | null) =>
+    folderCounts.find((c) => c.folder_id === id)?.count ?? 0;
+  const countForCollection = (id: number) =>
+    collectionCounts.find((c) => c.collection_id === id)?.count ?? 0;
+
   const renderNode = (node: TreeNode, depth: number) => (
     <div key={node.folder.id} className="space-y-0.5">
       <VirtualFolderRow
@@ -479,6 +506,7 @@ export function Sidebar({
           }
         }}
         onMove={(direction) => onMoveFolder(node.folder.id, direction)}
+        count={countForFolder(node.folder.id)}
         renaming={renamingId === node.folder.id}
         renameValue={renameValue}
         setRenameValue={setRenameValue}
@@ -508,6 +536,9 @@ export function Sidebar({
         >
           <Inbox className="h-4 w-4 text-accent" />
           <span>Unorganized</span>
+          <span className="ml-auto rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+            {countForFolder(null)}
+          </span>
         </div>
 
         {/* Carpetas virtuales */}
@@ -680,6 +711,7 @@ export function Sidebar({
                   }
                 }}
                 onMove={(direction) => onMoveCollection(collection.id, direction)}
+                count={countForCollection(collection.id)}
                 renaming={renamingCollectionId === collection.id}
                 renameValue={renameValue}
                 setRenameValue={setRenameValue}

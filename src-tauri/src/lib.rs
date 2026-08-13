@@ -494,6 +494,22 @@ fn list_recent_strategies(state: State<'_, AppState>, limit: i64) -> Result<Vec<
     use_cases::list_recent_strategies(&repo, limit)
 }
 
+/// Contadores de estrategias por carpeta y por colección (para el sidebar).
+#[tauri::command]
+fn library_counts(
+    state: State<'_, AppState>,
+) -> Result<(
+    Vec<sqx_application::ports::FolderCount>,
+    Vec<sqx_application::ports::CollectionCount>,
+)> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    Ok((
+        use_cases::list_folder_counts(&repo)?,
+        use_cases::list_collection_counts(&repo)?,
+    ))
+}
+
 /// Muestra un archivo en el Explorador de Windows (seleccionado).
 #[tauri::command]
 fn reveal_strategy_in_explorer(file_path: String) -> Result<()> {
@@ -592,6 +608,7 @@ pub fn run() {
             list_tag_strategies,
             open_strategy_file,
             list_recent_strategies,
+            library_counts,
             reveal_strategy_in_explorer,
             app_data_path,
             open_data_dir,

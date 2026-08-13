@@ -104,6 +104,11 @@ export default function App() {
     queryFn: () => api.listRecent(20),
   });
 
+  const countsQuery = useQuery({
+    queryKey: ["counts"],
+    queryFn: api.libraryCounts,
+  });
+
   const strategiesQuery = useQuery({
     queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch, status, duplicates],
     queryFn: () => {
@@ -124,6 +129,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["library_stats"] });
     queryClient.invalidateQueries({ queryKey: ["duplicates"] });
     queryClient.invalidateQueries({ queryKey: ["recent"] });
+    queryClient.invalidateQueries({ queryKey: ["counts"] });
   };
 
   useEffect(() => {
@@ -465,6 +471,7 @@ export default function App() {
             scanningId={scanningId}
             scanningAll={scanningAll}
             stats={statsQuery.data}
+            counts={countsQuery.data}
             watching={watching}
             onToggleWatching={() => {
               if (watching) {

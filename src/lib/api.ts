@@ -3,7 +3,9 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type {
   Collection,
+  CollectionCount,
   DuplicateGroup,
+  FolderCount,
   LibraryStats,
   ScanSummary,
   SourceFolder,
@@ -43,6 +45,9 @@ export const api = {
   listDuplicates: () => call<DuplicateGroup[]>("list_duplicates"),
 
   listRecent: (limit: number) => call<StrategyListItem[]>("list_recent_strategies", { limit }),
+
+  libraryCounts: () =>
+    call<[FolderCount[], CollectionCount[]]>("library_counts"),
 
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),

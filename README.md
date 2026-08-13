@@ -30,19 +30,24 @@ MVP en construcción (V0.4). Funcionalidad actual:
 
 - Añadir carpeta fuente (dónde SQX genera las estrategias) y escanearla, con hash SHA-256 y sin duplicar registros; **escanear todas** de una vez; quitar carpetas fuente sin borrar archivos.
 - Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe y dirección (Long/Short/Both).
-- **Carpetas virtuales** jerárquicas + **drag & drop** de estrategias entre carpetas (los archivos físicos jamás se mueven).
+- **Carpetas virtuales** jerárquicas + **drag & drop** de estrategias entre carpetas (los archivos físicos jamás se mueven), y **reordenar** carpetas/colecciones con flechas.
 - **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.
 - **Tags** por estrategia (creación automática, filtrado por tag, gestión en el sidebar).
-- **Abrir archivo y mostrar en el Explorador** desde cada tarjeta.
+- **Abrir archivo y mostrar en el Explorador** desde cada tarjeta (doble clic abre; Ctrl+F enfoca la búsqueda).
 - **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived, y **filtrar por estado** con chips con contadores.
+- **Operaciones en lote**: seleccionar varias estrategias y cambiar estado, mover a carpeta o añadir a colección de una vez.
 - **Notas por estrategia**: anotar observaciones directamente en cada tarjeta.
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.
+- **Exportar a CSV** la vista actual (con carpeta, tags, notas y estado).
 - **Vigilancia automática**: se re-escanea la carpeta afectada al detectar cambios en los archivos `.sqx` (con debounce), y la biblioteca se refresca sola.
 - **Detección de duplicados**: vista que agrupa estrategias con el mismo contenido (mismo hash SHA-256).
-- Vista **Unorganized** + búsqueda por nombre, símbolo o timeframe.
+- Vista **Unorganized**, **Recientes** (las 20 últimas abiertas) + búsqueda por nombre, símbolo o timeframe, y **ordenación** por varios campos.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
-Pendiente (roadmap): etc.
+Pendiente (roadmap):
+- Contadores por carpeta/colección en el sidebar.
+- Confirmar/descartar duplicados en bloque.
+- Exportar/importar la configuración (carpetas, colecciones, tags).
 
 ## Stack
 

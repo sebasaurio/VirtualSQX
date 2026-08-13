@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionRepository, DuplicateGroup, LibraryStats, SourceFolderRepository, StatusCount,
-    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionCount, CollectionRepository, DuplicateGroup, FolderCount, LibraryStats,
+    SourceFolderRepository, StatusCount, StrategyListItem, StrategyRepository, TagRepository,
+    VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -511,6 +512,34 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
              ORDER BY s.last_seen_at DESC, s.id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map(rusqlite::params![limit], row_to_strategy_item)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn folder_counts(&self) -> Result<Vec<FolderCount>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT sf.folder_id, COUNT(*) FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             GROUP BY sf.folder_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(FolderCount {
+                folder_id: r.get(0)?,
+                count: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn collection_counts(&self) -> Result<Vec<CollectionCount>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT collection_id, COUNT(*) FROM strategy_collections GROUP BY collection_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(CollectionCount {
+                collection_id: r.get(0)?,
+                count: r.get(1)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }

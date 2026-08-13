@@ -71,6 +71,10 @@ pub trait StrategyRepository {
     fn mark_seen_by_path(&mut self, file_path: &str) -> Result<()>;
     /// Las `limit` estrategias vistas más recientemente.
     fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>>;
+    /// Estrategias por carpeta virtual (`folder_id = None` es Unorganized).
+    fn folder_counts(&self) -> Result<Vec<FolderCount>>;
+    /// Estrategias por colección.
+    fn collection_counts(&self) -> Result<Vec<CollectionCount>>;
 }
 
 /// Grupo de estrategias con el mismo contenido (hash).
@@ -91,6 +95,20 @@ pub struct LibraryStats {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct StatusCount {
     pub status: StrategyStatus,
+    pub count: i64,
+}
+
+/// Estrategias contenidas en una carpeta virtual (`folder_id = None` es Unorganized).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct FolderCount {
+    pub folder_id: Option<i64>,
+    pub count: i64,
+}
+
+/// Estrategias contenidas en una colección.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CollectionCount {
+    pub collection_id: i64,
     pub count: i64,
 }
 

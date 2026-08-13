@@ -66,6 +66,16 @@ export interface StatusCount {
   count: number;
 }
 
+export interface FolderCount {
+  folder_id: number | null;
+  count: number;
+}
+
+export interface CollectionCount {
+  collection_id: number;
+  count: number;
+}
+
 export interface LibraryStats {
   total: number;
   by_status: StatusCount[];

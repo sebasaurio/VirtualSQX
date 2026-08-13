@@ -14,8 +14,9 @@ use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    CollectionRepository, FileSystemPort, HasherPort, LibraryStats, SourceFolderRepository,
-    SqxParser, StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionCount, CollectionRepository, FileSystemPort, FolderCount, HasherPort, LibraryStats,
+    SourceFolderRepository, SqxParser, StrategyListItem, StrategyRepository, TagRepository,
+    VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -193,6 +194,16 @@ pub fn list_recent_strategies<R: StrategyRepository>(
     limit: i64,
 ) -> Result<Vec<StrategyListItem>> {
     repo.list_recent(limit)
+}
+
+/// Estrategias por carpeta virtual (`None` = Unorganized).
+pub fn list_folder_counts<R: StrategyRepository>(repo: &R) -> Result<Vec<FolderCount>> {
+    repo.folder_counts()
+}
+
+/// Estrategias por colección.
+pub fn list_collection_counts<R: StrategyRepository>(repo: &R) -> Result<Vec<CollectionCount>> {
+    repo.collection_counts()
 }
 
 /// Mueve una carpeta virtual una posición arriba (`-1`) o abajo (`1`).
@@ -712,6 +723,27 @@ mod tests {
             all.sort_by(|a, b| b.strategy.last_seen_at.cmp(&a.strategy.last_seen_at));
             all.truncate(limit.max(0) as usize);
             Ok(all)
+        }
+        fn folder_counts(&self) -> Result<Vec<FolderCount>> {
+            let mut map: HashMap<Option<i64>, i64> = HashMap::new();
+            for s in &self.items {
+                *map.entry(self.folder_of.get(&s.id).copied().flatten())
+                    .or_insert(0) += 1;
+            }
+            Ok(map
+                .into_iter()
+                .map(|(folder_id, count)| FolderCount { folder_id, count })
+                .collect())
+        }
+        fn collection_counts(&self) -> Result<Vec<CollectionCount>> {
+            Ok(self
+                .membership
+                .iter()
+                .map(|(id, members)| CollectionCount {
+                    collection_id: *id,
+                    count: members.len() as i64,
+                })
+                .collect())
         }
     }
 
