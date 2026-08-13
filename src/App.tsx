@@ -182,6 +182,15 @@ export default function App() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["strategies"] }),
   });
 
+  const notesMutation = useMutation({
+    mutationFn: ({ strategyId, notes }: { strategyId: number; notes: string }) =>
+      api.setStrategyNotes(strategyId, notes),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["strategies"] });
+      queryClient.invalidateQueries({ queryKey: ["duplicates"] });
+    },
+  });
+
   const addTagMutation = useMutation({
     mutationFn: ({ strategyId, name }: { strategyId: number; name: string }) =>
       api.addTagToStrategy(strategyId, name),
@@ -357,6 +366,7 @@ export default function App() {
                 onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
                 onOpenFile={(filePath) => api.openStrategyFile(filePath)}
                 onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+                onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
               />
             ) : (
               <StrategyList
@@ -377,6 +387,7 @@ export default function App() {
                 onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
                 onOpenFile={(filePath) => api.openStrategyFile(filePath)}
                 onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+                onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
               />
             )}
           </main>

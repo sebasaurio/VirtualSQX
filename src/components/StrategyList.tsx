@@ -13,6 +13,7 @@ interface StrategyListProps {
   onRemoveTag?: (strategyId: number, name: string) => void;
   onOpenFile?: (filePath: string) => void;
   onRevealFile?: (filePath: string) => void;
+  onSetNotes?: (strategyId: number, notes: string) => void;
 }
 
 export function StrategyList({
@@ -26,6 +27,7 @@ export function StrategyList({
   onRemoveTag,
   onOpenFile,
   onRevealFile,
+  onSetNotes,
 }: StrategyListProps) {
   if (isLoading) {
     return <p className="px-1 py-6 text-sm text-muted">Cargando biblioteca…</p>;
@@ -66,6 +68,7 @@ export function StrategyList({
           onRemoveTag={onRemoveTag ? (name) => onRemoveTag(item.strategy.id, name) : undefined}
           onOpenFile={onOpenFile ? () => onOpenFile(item.strategy.file_path) : undefined}
           onRevealFile={onRevealFile ? () => onRevealFile(item.strategy.file_path) : undefined}
+          onSetNotes={onSetNotes ? (notes) => onSetNotes(item.strategy.id, notes) : undefined}
         />
       ))}
     </div>

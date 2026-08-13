@@ -26,7 +26,7 @@ La aplicación organiza la información; Windows conserva los archivos.
 
 ## Estado del proyecto
 
-MVP en construcción (V0.3). Funcionalidad actual:
+MVP en construcción (V0.4). Funcionalidad actual:
 
 - Añadir carpeta fuente (dónde SQX genera las estrategias) y escanearla, con hash SHA-256 y sin duplicar registros; **escanear todas** de una vez; quitar carpetas fuente sin borrar archivos.
 - Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe y dirección (Long/Short/Both).
@@ -34,9 +34,11 @@ MVP en construcción (V0.3). Funcionalidad actual:
 - **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.
 - **Tags** por estrategia (creación automática, filtrado por tag, gestión en el sidebar).
 - **Abrir archivo y mostrar en el Explorador** desde cada tarjeta.
-- **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived.
+- **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived, y **filtrar por estado** con chips con contadores.
+- **Notas por estrategia**: anotar observaciones directamente en cada tarjeta.
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.
 - **Vigilancia automática**: se re-escanea la carpeta afectada al detectar cambios en los archivos `.sqx` (con debounce), y la biblioteca se refresca sola.
+- **Detección de duplicados**: vista que agrupa estrategias con el mismo contenido (mismo hash SHA-256).
 - Vista **Unorganized** + búsqueda por nombre, símbolo o timeframe.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 

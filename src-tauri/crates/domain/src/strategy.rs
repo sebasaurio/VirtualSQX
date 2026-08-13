@@ -81,6 +81,8 @@ pub struct Strategy {
     pub created_at: i64,
     pub updated_at: i64,
     pub last_seen_at: i64,
+    /// Notas libres del usuario sobre la estrategia.
+    pub notes: String,
 }
 
 /// Metadatos extraídos de un archivo de estrategia durante el scan.

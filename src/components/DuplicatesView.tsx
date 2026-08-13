@@ -10,6 +10,7 @@ interface DuplicatesViewProps {
   onRemoveTag: (strategyId: number, name: string) => void;
   onOpenFile: (filePath: string) => void;
   onRevealFile: (filePath: string) => void;
+  onSetNotes: (strategyId: number, notes: string) => void;
 }
 
 export function DuplicatesView({
@@ -20,6 +21,7 @@ export function DuplicatesView({
   onRemoveTag,
   onOpenFile,
   onRevealFile,
+  onSetNotes,
 }: DuplicatesViewProps) {
   if (groups.length === 0) {
     return (
@@ -58,6 +60,7 @@ export function DuplicatesView({
                 onRemoveTag={(name) => onRemoveTag(item.strategy.id, name)}
                 onOpenFile={() => onOpenFile(item.strategy.file_path)}
                 onRevealFile={() => onRevealFile(item.strategy.file_path)}
+                onSetNotes={(notes) => onSetNotes(item.strategy.id, notes)}
               />
             ))}
           </div>

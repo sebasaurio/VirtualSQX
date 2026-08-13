@@ -57,6 +57,8 @@ pub trait StrategyRepository {
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
     /// Actualiza el estado definido por el usuario.
     fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()>;
+    /// Guarda las notas libres del usuario sobre una estrategia.
+    fn set_notes(&mut self, strategy_id: i64, notes: &str) -> Result<()>;
     /// Conteos de la biblioteca por estado.
     fn stats(&self) -> Result<LibraryStats>;
     /// Estrategias con el mismo hash (posibles duplicados entre carpetas).

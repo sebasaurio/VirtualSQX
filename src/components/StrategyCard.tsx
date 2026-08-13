@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FolderSearch,
   GripVertical,
+  MessageSquare,
   Plus,
   X,
 } from "lucide-react";
@@ -53,6 +54,7 @@ interface StrategyCardProps {
   onRemoveTag?: (name: string) => void;
   onOpenFile?: () => void;
   onRevealFile?: () => void;
+  onSetNotes?: (notes: string) => void;
 }
 
 export function StrategyCard({
@@ -65,6 +67,7 @@ export function StrategyCard({
   onRemoveTag,
   onOpenFile,
   onRevealFile,
+  onSetNotes,
 }: StrategyCardProps) {
   const meta = [strategy.symbol, strategy.timeframe, strategy.direction && DIRECTION_LABEL[strategy.direction]]
     .filter(Boolean)
@@ -74,6 +77,8 @@ export function StrategyCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [newTag, setNewTag] = useState("");
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [draftNotes, setDraftNotes] = useState(strategy.notes);
 
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `strategy-${strategy.id}`,
@@ -85,6 +90,12 @@ export function StrategyCard({
     : undefined;
 
   const availableTags = allTags.filter((t) => !tags.includes(t.name));
+
+  const commitNotes = () => {
+    setEditingNotes(false);
+    const trimmed = draftNotes.trim();
+    if (trimmed !== strategy.notes.trim()) onSetNotes?.(trimmed);
+  };
 
   return (
     <div
@@ -187,6 +198,54 @@ export function StrategyCard({
                   </>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {onSetNotes && (
+          <div className="mt-1.5">
+            {editingNotes ? (
+              <div className="flex items-start gap-1 rounded-md border border-border bg-surface p-1.5">
+                <textarea
+                  autoFocus
+                  value={draftNotes}
+                  onChange={(e) => setDraftNotes(e.target.value)}
+                  onBlur={commitNotes}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) commitNotes();
+                    if (e.key === "Escape") {
+                      setEditingNotes(false);
+                      setDraftNotes(strategy.notes);
+                    }
+                  }}
+                  placeholder="Notas sobre esta estrategia (Ctrl+Enter para guardar)…"
+                  className="min-h-10 w-full resize-y bg-transparent text-xs text-foreground outline-none placeholder:text-muted"
+                />
+                <button
+                  className="rounded p-0.5 text-accent"
+                  title="Guardar (Ctrl+Enter)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={commitNotes}
+                >
+                  <Check className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                className="flex items-center gap-1.5 text-[11px] text-muted transition hover:text-accent"
+                onClick={() => {
+                  setDraftNotes(strategy.notes);
+                  setEditingNotes(true);
+                }}
+                title="Editar notas"
+              >
+                <MessageSquare className="h-3 w-3 shrink-0" />
+                {strategy.notes ? (
+                  <span className="max-w-xs truncate italic">{strategy.notes}</span>
+                ) : (
+                  "Añadir nota"
+                )}
+              </button>
             )}
           </div>
         )}

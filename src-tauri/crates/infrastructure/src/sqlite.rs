@@ -17,7 +17,10 @@ use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
-const MIGRATIONS: &[(&str, &str)] = &[("001_init", include_str!("../migrations/001_init.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("001_init", include_str!("../migrations/001_init.sql")),
+    ("002_notes", include_str!("../migrations/002_notes.sql")),
+];
 
 /// Ruta de datos de la aplicación: `%APPDATA%/SQXOrganizer`.
 pub fn app_data_dir() -> Result<PathBuf> {
@@ -115,6 +118,7 @@ fn row_to_strategy(row: &rusqlite::Row<'_>) -> rusqlite::Result<Strategy> {
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
         last_seen_at: row.get(12)?,
+        notes: row.get(13)?,
     })
 }
 
@@ -166,15 +170,15 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     fn by_path(&self, file_path: &str) -> Result<Option<Strategy>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at FROM strategies WHERE file_path = ?1")?;
+            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes FROM strategies WHERE file_path = ?1")?;
         let mut rows = stmt.query_map([file_path], row_to_strategy)?;
         Ok(rows.next().transpose()?)
     }
 
     fn insert(&mut self, strategy: &Strategy) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -188,6 +192,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.created_at,
                 strategy.updated_at,
                 strategy.last_seen_at,
+                strategy.notes,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -215,7 +220,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list(&self, status: Option<StrategyStatus>, search: Option<&str>) -> Result<Vec<Strategy>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at FROM strategies WHERE 1=1",
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes FROM strategies WHERE 1=1",
         );
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -247,7 +252,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -315,6 +320,14 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         Ok(())
     }
 
+    fn set_notes(&mut self, strategy_id: i64, notes: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE strategies SET notes = ?1, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![notes, sqx_application::use_cases::now_unix(), strategy_id],
+        )?;
+        Ok(())
+    }
+
     fn list_in_collection(
         &self,
         collection_id: i64,
@@ -322,7 +335,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -359,7 +372,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st2 JOIN tags t ON t.id = st2.tag_id WHERE st2.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -407,7 +420,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -445,13 +458,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
-    let tags_raw: Option<String> = row.get(14)?;
+    let tags_raw: Option<String> = row.get(15)?;
     let tags = tags_raw
         .map(|s| s.split('\u{1}').map(|t| t.to_string()).collect())
         .unwrap_or_default();
     Ok(StrategyListItem {
         strategy: row_to_strategy(row)?,
-        folder_id: row.get(13)?,
+        folder_id: row.get(14)?,
         tags,
     })
 }
@@ -876,6 +889,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             last_seen_at: 1,
+            notes: String::new(),
         };
         let sid = {
             let mut repo = SqliteStrategyRepository::new(store.conn());
@@ -959,6 +973,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             last_seen_at: 1,
+            notes: String::new(),
         };
         let sid = {
             let mut repo = SqliteStrategyRepository::new(store.conn());
@@ -999,6 +1014,50 @@ mod tests {
     }
 
     #[test]
+    fn notes_roundtrip() {
+        use sqx_application::use_cases::{list_strategy_items, set_strategy_notes};
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let strategy = Strategy {
+            id: 0,
+            file_path: "C:\\SQX\\s.sqx".to_string(),
+            file_name: "s.sqx".to_string(),
+            display_name: "S1".to_string(),
+            symbol: Some("X".to_string()),
+            timeframe: Some("H1".to_string()),
+            direction: Some(Direction::Long),
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+            notes: String::new(),
+        };
+        let sid = {
+            let mut repo = SqliteStrategyRepository::new(store.conn());
+            repo.insert(&strategy).unwrap()
+        };
+
+        set_strategy_notes(
+            &mut SqliteStrategyRepository::new(store.conn()),
+            sid,
+            "  probar en EURUSD  ",
+        )
+        .unwrap();
+
+        let items = list_strategy_items(
+            &SqliteStrategyRepository::new(store.conn()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(items[0].strategy.notes, "  probar en EURUSD  ");
+    }
+
+    #[test]
     fn tag_roundtrip_and_filter() {
         use sqx_application::use_cases::{
             add_tag_to_strategy, create_tag, list_tag_strategies, list_tags,
@@ -1021,6 +1080,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             last_seen_at: 1,
+            notes: String::new(),
         };
         let sid = {
             let mut repo = SqliteStrategyRepository::new(store.conn());

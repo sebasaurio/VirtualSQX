@@ -250,6 +250,14 @@ fn set_strategy_status(state: State<'_, AppState>, strategy_id: i64, status: Str
     use_cases::set_strategy_status(&mut repo, strategy_id, parsed)
 }
 
+/// Guarda las notas libres del usuario sobre una estrategia.
+#[tauri::command]
+fn set_strategy_notes(state: State<'_, AppState>, strategy_id: i64, notes: String) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::set_strategy_notes(&mut repo, strategy_id, &notes)
+}
+
 /// Crea una carpeta virtual.
 #[tauri::command]
 fn create_virtual_folder(
@@ -495,6 +503,7 @@ pub fn run() {
             list_strategies,
             move_strategy_to_folder,
             set_strategy_status,
+            set_strategy_notes,
             create_virtual_folder,
             rename_virtual_folder,
             delete_virtual_folder,

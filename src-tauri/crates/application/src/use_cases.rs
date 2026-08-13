@@ -127,6 +127,7 @@ pub fn scan_source_folder<
                     created_at: now,
                     updated_at: now,
                     last_seen_at: now,
+                    notes: String::new(),
                 };
                 repo.insert(&strategy)?;
                 summary.added += 1;
@@ -228,6 +229,15 @@ pub fn set_strategy_status<R: StrategyRepository>(
     status: StrategyStatus,
 ) -> Result<()> {
     repo.set_status(strategy_id, status)
+}
+
+/// Guarda las notas libres del usuario sobre una estrategia.
+pub fn set_strategy_notes<R: StrategyRepository>(
+    repo: &mut R,
+    strategy_id: i64,
+    notes: &str,
+) -> Result<()> {
+    repo.set_notes(strategy_id, notes)
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +526,12 @@ mod tests {
         fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()> {
             if let Some(s) = self.items.iter_mut().find(|s| s.id == strategy_id) {
                 s.status = status;
+            }
+            Ok(())
+        }
+        fn set_notes(&mut self, strategy_id: i64, notes: &str) -> Result<()> {
+            if let Some(s) = self.items.iter_mut().find(|s| s.id == strategy_id) {
+                s.notes = notes.to_string();
             }
             Ok(())
         }
@@ -872,6 +888,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             last_seen_at: 1,
+            notes: String::new(),
         };
         StrategyRepository::insert(&mut repo, &mk("a.sqx", StrategyStatus::Unorganized)).unwrap();
         StrategyRepository::insert(&mut repo, &mk("b.sqx", StrategyStatus::Validated)).unwrap();
@@ -912,6 +929,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             last_seen_at: 1,
+            notes: String::new(),
         };
         let a = StrategyRepository::insert(
             &mut repo,
@@ -957,6 +975,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             last_seen_at: 1,
+            notes: String::new(),
         };
         let s1 = StrategyRepository::insert(&mut repo, &mk(0, "a.sqx")).unwrap();
         let s2 = StrategyRepository::insert(&mut repo, &mk(0, "b.sqx")).unwrap();
@@ -1007,6 +1026,7 @@ mod tests {
                 created_at: 1,
                 updated_at: 1,
                 last_seen_at: 1,
+                notes: String::new(),
             },
         )
         .unwrap();

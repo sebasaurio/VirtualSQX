@@ -19,6 +19,7 @@ const base: Strategy = {
   created_at: 0,
   updated_at: 0,
   last_seen_at: 0,
+  notes: "",
 };
 
 describe("StrategyCard", () => {

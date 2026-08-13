@@ -22,6 +22,7 @@ export interface Strategy {
   created_at: number;
   updated_at: number;
   last_seen_at: number;
+  notes: string;
 }
 
 export interface SourceFolder {
