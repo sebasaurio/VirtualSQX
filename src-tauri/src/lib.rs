@@ -514,7 +514,12 @@ fn library_counts(
 #[tauri::command]
 fn list_orphan_strategies(state: State<'_, AppState>) -> Result<Vec<StrategyListItem>> {
     let mut store = state.store.lock().unwrap();
-    let items = use_cases::list_strategy_items(&SqliteStrategyRepository::new(store.conn()), None, None, None)?;
+    let items = use_cases::list_strategy_items(
+        &SqliteStrategyRepository::new(store.conn()),
+        None,
+        None,
+        None,
+    )?;
     Ok(items
         .into_iter()
         .filter(|item| !std::path::Path::new(&item.strategy.file_path).exists())
