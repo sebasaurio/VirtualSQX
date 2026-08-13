@@ -10,7 +10,7 @@ use sqx_application::ports::{
     CollectionRepository, DuplicateGroup, FolderWatcherPort, LibraryStats, SourceFolderRepository,
     StrategyListItem, StrategyRepository, VirtualFolderRepository,
 };
-use sqx_application::use_cases::{self, ScanSummary};
+use sqx_application::use_cases::{self, AutoTag, ScanSummary};
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::StrategyStatus;
@@ -83,21 +83,48 @@ fn scan_source_folder(state: State<'_, AppState>, folder_id: i64) -> Result<Scan
 
     let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
     source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
+    let auto_tags = summary.auto_tags.clone();
+    drop(store);
+    apply_auto_tags(&state.store, auto_tags);
     Ok(summary)
 }
 
-/// Lista estrategias con su carpeta virtual, opcionalmente filtrando.
+/// Aplica los tags automáticos sugeridos por un scan (broker + instrumento).
+/// Se llama tras liberar el lock del store (ignora errores por estrategia).
+fn apply_auto_tags(store: &Arc<Mutex<SqliteStore>>, auto_tags: Vec<AutoTag>) {
+    if auto_tags.is_empty() {
+        return;
+    }
+    let mut guard = store.lock().unwrap();
+    let mut tag_repo = SqliteTagRepository::new(guard.conn());
+    for auto in auto_tags {
+        for name in auto.tags {
+            let _ = use_cases::add_tag_to_strategy(&mut tag_repo, auto.strategy_id, &name);
+        }
+    }
+}
+
+/// Lista estrategias con su carpeta virtual, combinando filtros.
 #[tauri::command]
 fn list_strategies(
     state: State<'_, AppState>,
     folder_id: Option<i64>,
     status: Option<String>,
     search: Option<String>,
+    instrument: Option<String>,
+    broker: Option<String>,
 ) -> Result<Vec<StrategyListItem>> {
     let mut store = state.store.lock().unwrap();
     let repo = SqliteStrategyRepository::new(store.conn());
     let parsed_status = status.as_deref().and_then(parse_status_from_str);
-    use_cases::list_strategy_items(&repo, folder_id, parsed_status, search.as_deref())
+    use_cases::list_filtered_strategy_items(
+        &repo,
+        folder_id,
+        parsed_status,
+        search.as_deref(),
+        instrument.as_deref(),
+        broker.as_deref(),
+    )
 }
 
 /// Escanea todas las carpetas fuente habilitadas.
@@ -117,6 +144,7 @@ fn scan_all_source_folders(state: State<'_, AppState>) -> Result<ScanSummary> {
         added: 0,
         updated: 0,
         scanned: 0,
+        auto_tags: Vec::new(),
     };
     for folder in folders {
         if !folder.enabled {
@@ -128,9 +156,13 @@ fn scan_all_source_folders(state: State<'_, AppState>) -> Result<ScanSummary> {
         total.added += summary.added;
         total.updated += summary.updated;
         total.scanned += summary.scanned;
+        total.auto_tags.extend(summary.auto_tags);
         let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
         source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
     }
+    let auto_tags = std::mem::take(&mut total.auto_tags);
+    drop(store);
+    apply_auto_tags(&state.store, auto_tags);
     Ok(total)
 }
 
@@ -201,10 +233,17 @@ fn scan_folder_internal(store: &Arc<Mutex<SqliteStore>>, folder_id: i64) {
     let hasher = Sha256Hasher;
     let parser = SqxParserImpl;
     let mut repo = SqliteStrategyRepository::new(conn_guard.conn());
-    if use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder).is_ok() {
+    let summary = use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder);
+    let auto_tags = match &summary {
+        Ok(s) => s.auto_tags.clone(),
+        Err(_) => Vec::new(),
+    };
+    if summary.is_ok() {
         let mut source_repo = SqliteSourceFolderRepository::new(conn_guard.conn());
         let _ = source_repo.update_last_scan(folder.id, use_cases::now_unix());
     }
+    drop(conn_guard);
+    apply_auto_tags(store, auto_tags);
 }
 
 /// Arranca (o reconstruye) la vigilancia sobre todas las carpetas fuente.
@@ -638,6 +677,14 @@ fn library_counts(
     ))
 }
 
+/// Valores distintos de instrumento y broker (para los filtros).
+#[tauri::command]
+fn library_facets(state: State<'_, AppState>) -> Result<sqx_application::ports::LibraryFacets> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::library_facets(&repo)
+}
+
 /// Estrategias cuyo archivo `.sqx` ya no existe en disco.
 #[tauri::command]
 fn list_orphan_strategies(state: State<'_, AppState>) -> Result<Vec<StrategyListItem>> {
@@ -859,6 +906,7 @@ pub fn run() {
             list_strategy_history,
             list_recent_strategies,
             library_counts,
+            library_facets,
             list_orphan_strategies,
             remove_strategy,
             reveal_strategy_in_explorer,

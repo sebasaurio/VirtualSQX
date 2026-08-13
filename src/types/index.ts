@@ -83,6 +83,11 @@ export interface LibraryStats {
   by_status: StatusCount[];
 }
 
+export interface LibraryFacets {
+  instruments: string[];
+  brokers: string[];
+}
+
 export interface DuplicateGroup {
   hash: string;
   count: number;

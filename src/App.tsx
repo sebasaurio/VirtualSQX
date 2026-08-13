@@ -3,19 +3,22 @@ import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { Download, LayoutGrid, Rows3, Settings, Trash2 } from "lucide-react";
+import { Columns3, Download, LayoutGrid, Rows3, Settings, Trash2 } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
 import { DuplicatesView } from "./components/DuplicatesView";
+import { FacetFilters } from "./components/FacetFilters";
 import { OrphansView } from "./components/OrphansView";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
 import { SettingsModal } from "./components/SettingsModal";
 import { SortControl } from "./components/SortControl";
+import { StrategyBoard } from "./components/StrategyBoard";
 import { Sidebar } from "./components/Sidebar";
 import { StatusFilter } from "./components/StatusFilter";
 import { STATUS_META } from "./components/StatusFilter";
+import { StrategyDetailPanel } from "./components/StrategyDetailPanel";
 import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
 import type {
@@ -37,6 +40,8 @@ export default function App() {
   const collectionId = useUiStore((s) => s.collectionId);
   const tagId = useUiStore((s) => s.tagId);
   const status = useUiStore((s) => s.status);
+  const instrument = useUiStore((s) => s.instrument);
+  const broker = useUiStore((s) => s.broker);
   const duplicates = useUiStore((s) => s.duplicates);
   const recent = useUiStore((s) => s.recent);
   const orphans = useUiStore((s) => s.orphans);
@@ -46,6 +51,8 @@ export default function App() {
   const setOrphans = useUiStore((s) => s.setOrphans);
   const setTagId = useUiStore((s) => s.setTagId);
   const setStatus = useUiStore((s) => s.setStatus);
+  const setInstrument = useUiStore((s) => s.setInstrument);
+  const setBroker = useUiStore((s) => s.setBroker);
   const setDuplicates = useUiStore((s) => s.setDuplicates);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
@@ -56,8 +63,9 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [sortBy, setSortBy] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
-  const [listView, setListView] = useState(false);
+  const [viewMode, setViewMode] = useState<"grid" | "list" | "board">("grid");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedStrategyId, setSelectedStrategyId] = useState<number | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -118,14 +126,35 @@ export default function App() {
     queryFn: api.libraryCounts,
   });
 
+  const facetsQuery = useQuery({
+    queryKey: ["facets"],
+    queryFn: api.libraryFacets,
+  });
+
   const strategiesQuery = useQuery({
-    queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch, status, duplicates],
+    queryKey: [
+      "strategies",
+      tagId,
+      collectionId,
+      folderId,
+      debouncedSearch,
+      status,
+      instrument,
+      broker,
+      duplicates,
+    ],
     queryFn: () => {
       if (duplicates) return [];
       if (tagId != null) return api.listTagStrategies(tagId, { status, search: debouncedSearch });
       if (collectionId != null)
         return api.listCollectionStrategies(collectionId, { status, search: debouncedSearch });
-      return api.listStrategies({ folderId, status, search: debouncedSearch });
+      return api.listStrategies({
+        folderId,
+        status,
+        search: debouncedSearch,
+        instrument,
+        broker,
+      });
     },
   });
 
@@ -140,6 +169,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["recent"] });
     queryClient.invalidateQueries({ queryKey: ["counts"] });
     queryClient.invalidateQueries({ queryKey: ["orphans"] });
+    queryClient.invalidateQueries({ queryKey: ["facets"] });
   };
 
   useEffect(() => {
@@ -350,10 +380,13 @@ export default function App() {
     if (strategyId == null) return;
 
     const over = event.over?.data.current ?? {};
+    const statusTarget = over.status as StrategyStatus | undefined;
     const collection = over.collectionId as number | undefined;
     const folder = over.folderId as number | null | undefined;
 
-    if (collection !== undefined) {
+    if (statusTarget !== undefined) {
+      statusMutation.mutate({ strategyId, status: statusTarget });
+    } else if (collection !== undefined) {
       addToCollectionMutation.mutate({ collectionId: collection, strategyId });
     } else if (folder !== undefined) {
       moveMutation.mutate({ strategyId, to: folder });
@@ -431,6 +464,11 @@ export default function App() {
     });
     return arr;
   }, [items, sortBy, sortDir]);
+
+  const selectedItem =
+    selectedStrategyId != null
+      ? [...sortedItems, ...recentItems].find((i) => i.strategy.id === selectedStrategyId)
+      : undefined;
 
   return (
     <DndContext
@@ -595,17 +633,41 @@ export default function App() {
                   </button>
                 )}
                 {!duplicates && (
-                  <button
-                    onClick={() => setListView((v) => !v)}
-                    className="rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
-                    title={listView ? "Vista de tarjetas" : "Vista de lista compacta"}
-                  >
-                    {listView ? (
+                  <div className="flex items-center rounded-md border border-border">
+                    <button
+                      onClick={() => setViewMode("grid")}
+                      className={`rounded-l-md px-2 py-1 transition ${
+                        viewMode === "grid"
+                          ? "bg-surface-2 text-accent"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                      title="Vista de tarjetas"
+                    >
                       <LayoutGrid className="h-4 w-4" />
-                    ) : (
+                    </button>
+                    <button
+                      onClick={() => setViewMode("list")}
+                      className={`border-l border-border px-2 py-1 transition ${
+                        viewMode === "list"
+                          ? "bg-surface-2 text-accent"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                      title="Vista de lista compacta"
+                    >
                       <Rows3 className="h-4 w-4" />
-                    )}
-                  </button>
+                    </button>
+                    <button
+                      onClick={() => setViewMode("board")}
+                      className={`rounded-r-md border-l border-border px-2 py-1 transition ${
+                        viewMode === "board"
+                          ? "bg-surface-2 text-accent"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                      title="Tablero por estado"
+                    >
+                      <Columns3 className="h-4 w-4" />
+                    </button>
+                  </div>
                 )}
                 <span className="text-xs text-muted">
                   {duplicates
@@ -637,12 +699,23 @@ export default function App() {
               </div>
             )}
             {!duplicates && !recent && !orphans && (
-              <div className="mb-3">
-                <StatusFilter
-                  selected={status}
-                  onChange={setStatus}
-                  counts={statsQuery.data}
-                />
+              <div className="mb-3 space-y-2">
+                {viewMode !== "board" && (
+                  <StatusFilter
+                    selected={status}
+                    onChange={setStatus}
+                    counts={statsQuery.data}
+                  />
+                )}
+                {tagId == null && collectionId == null && (
+                  <FacetFilters
+                    facets={facetsQuery.data}
+                    instrument={instrument}
+                    broker={broker}
+                    onInstrument={setInstrument}
+                    onBroker={setBroker}
+                  />
+                )}
               </div>
             )}
             {orphans ? (
@@ -670,13 +743,27 @@ export default function App() {
                   });
                 }}
               />
+            ) : viewMode === "board" ? (
+              <StrategyBoard
+                items={recent ? recentItems : sortedItems}
+                tags={tags}
+                onSetStatus={(strategyId, status) =>
+                  statusMutation.mutate({ strategyId, status })
+                }
+                onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
+                onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
+                onOpenFile={(filePath) => api.openStrategyFile(filePath)}
+                onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+                onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
+                onOpenDetail={setSelectedStrategyId}
+              />
             ) : (
               <StrategyList
                 items={recent ? recentItems : sortedItems}
                 tags={tags}
                 isLoading={recent ? recentQuery.isLoading : strategiesQuery.isLoading}
                 search={debouncedSearch}
-                compact={listView}
+                compact={viewMode === "list"}
                 onSetStatus={(strategyId, status) =>
                   statusMutation.mutate({ strategyId, status })
                 }
@@ -694,9 +781,24 @@ export default function App() {
                 selectMode={selectMode}
                 selectedIds={selectedIds}
                 onToggleSelect={toggleSelect}
+                onOpenDetail={setSelectedStrategyId}
               />
             )}
           </main>
+          {selectedItem && (
+            <StrategyDetailPanel
+              item={selectedItem}
+              onClose={() => setSelectedStrategyId(null)}
+              onSetStatus={(strategyId, status) =>
+                statusMutation.mutate({ strategyId, status })
+              }
+              onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
+              onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
+              onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
+              onOpenFile={(filePath) => api.openStrategyFile(filePath)}
+              onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+            />
+          )}
         </div>
       </div>
       <DragOverlay dropAnimation={null}>

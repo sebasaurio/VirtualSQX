@@ -41,18 +41,45 @@ function label(entry: StrategyHistoryEntry): { text: string; tone: string } {
   }
 }
 
+/** Lista el historial de una estrategia (reutilizable en popover y panel). */
+export function HistoryTimeline({ strategyId }: { strategyId: number }) {
+  const history = useQuery({
+    queryKey: ["history", strategyId],
+    queryFn: () => api.listStrategyHistory(strategyId),
+  });
+
+  if (history.isLoading) {
+    return <p className="px-1 py-2 text-xs text-muted">Cargando…</p>;
+  }
+  if (history.data && history.data.length > 0) {
+    return (
+      <ul className="space-y-1">
+        {history.data.map((entry) => {
+          const { text, tone } = label(entry);
+          return (
+            <li
+              key={entry.id}
+              className="flex items-start justify-between gap-2 rounded px-1.5 py-1 text-xs"
+            >
+              <span className={`min-w-0 break-words ${tone}`}>{text}</span>
+              <span className="shrink-0 text-[10px] text-muted/70">
+                {formatTime(entry.created_at)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  return <p className="px-1 py-2 text-xs text-muted">Sin eventos registrados.</p>;
+}
+
 interface HistoryButtonProps {
   strategyId: number;
 }
 
 export function HistoryButton({ strategyId }: HistoryButtonProps) {
   const [open, setOpen] = useState(false);
-
-  const history = useQuery({
-    queryKey: ["history", strategyId],
-    queryFn: () => api.listStrategyHistory(strategyId),
-    enabled: open,
-  });
 
   return (
     <div className="relative">
@@ -81,28 +108,7 @@ export function HistoryButton({ strategyId }: HistoryButtonProps) {
               </button>
             </div>
             <div className="max-h-60 overflow-y-auto">
-              {history.isLoading ? (
-                <p className="px-1 py-2 text-xs text-muted">Cargando…</p>
-              ) : history.data && history.data.length > 0 ? (
-                <ul className="space-y-1">
-                  {history.data.map((entry) => {
-                    const { text, tone } = label(entry);
-                    return (
-                      <li
-                        key={entry.id}
-                        className="flex items-start justify-between gap-2 rounded px-1.5 py-1 text-xs"
-                      >
-                        <span className={`min-w-0 break-words ${tone}`}>{text}</span>
-                        <span className="shrink-0 text-[10px] text-muted/70">
-                          {formatTime(entry.created_at)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="px-1 py-2 text-xs text-muted">Sin eventos registrados.</p>
-              )}
+              <HistoryTimeline strategyId={strategyId} />
             </div>
           </div>
         </>

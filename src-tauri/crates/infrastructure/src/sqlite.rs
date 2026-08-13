@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionCount, CollectionRepository, DuplicateGroup, FolderCount, LibraryStats,
-    SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
-    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionCount, CollectionRepository, DuplicateGroup, FolderCount, LibraryFacets,
+    LibraryStats, SourceFolderRepository, StatusCount, StrategyHistoryEntry,
+    StrategyHistoryRepository, StrategyListItem, StrategyRepository, TagRepository,
+    VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -474,6 +475,27 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
             rusqlite::params![id],
         )?;
         Ok(())
+    }
+
+    fn facets(&self) -> Result<LibraryFacets> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT instrument FROM strategies \
+             WHERE instrument IS NOT NULL AND instrument <> '' ORDER BY instrument",
+        )?;
+        let instruments: Vec<String> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT broker FROM strategies \
+             WHERE broker IS NOT NULL AND broker <> '' ORDER BY broker",
+        )?;
+        let brokers: Vec<String> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(LibraryFacets {
+            instruments,
+            brokers,
+        })
     }
 
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {

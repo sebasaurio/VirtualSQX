@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ExternalLink,
   FolderSearch,
+  Info,
   MessageSquare,
   Square,
   SquareCheck,
@@ -49,6 +50,7 @@ interface StrategyListRowProps {
   onSetStatus?: (status: StrategyStatus) => void;
   onOpenFile?: () => void;
   onRevealFile?: () => void;
+  onOpenDetail?: () => void;
   selectMode?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
@@ -60,6 +62,7 @@ export function StrategyListRow({
   onSetStatus,
   onOpenFile,
   onRevealFile,
+  onOpenDetail,
   selectMode,
   selected,
   onToggleSelect,
@@ -142,6 +145,15 @@ export function StrategyListRow({
           </button>
         )}
         <HistoryButton strategyId={strategy.id} />
+        {onOpenDetail && (
+          <button
+            className="rounded p-0.5 text-muted transition hover:text-accent"
+            title="Detalles de la estrategia"
+            onClick={onOpenDetail}
+          >
+            <Info className="h-3.5 w-3.5" />
+          </button>
+        )}
         <div className="relative">
           <button
             onClick={() => onSetStatus && setMenuOpen((o) => !o)}

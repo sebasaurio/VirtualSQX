@@ -35,7 +35,10 @@ MVP en construcción (V0.4). Funcionalidad actual:
 - **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.
 - **Tags** por estrategia (creación automática, filtrado por tag, gestión en el sidebar).
 - **Abrir archivo y mostrar en el Explorador** desde cada tarjeta (doble clic abre; Ctrl+F enfoca la búsqueda).
-- **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived, y **filtrar por estado** con chips con contadores.
+- **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived, **filtrar por estado** con chips con contadores, y **vista tipo tablero (Kanban)** por estado con drag & drop entre columnas.
+- **Filtros combinados**: estado + instrumento + broker + tag + búsqueda, con selectores de instrumento/broker basados en los valores reales de la biblioteca.
+- **Panel de detalle lateral**: metadatos completos, estado, tags, notas, archivo y **historial** de una estrategia con un clic.
+- **Auto-tags al escanear**: se etiquetan automáticamente por broker e instrumento (p.ej. `#exness`, `#XAUUSD`).
 - **Operaciones en lote**: seleccionar varias estrategias y cambiar estado, mover a carpeta o añadir a colección de una vez.
 - **Notas por estrategia**: anotar observaciones directamente en cada tarjeta.
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.

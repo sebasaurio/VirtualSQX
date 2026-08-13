@@ -11,6 +11,10 @@ interface UiState {
   tagId: number | null;
   /** Filtro de estado; `null` = todos. */
   status: StrategyStatus | null;
+  /** Filtro por instrumento (valor exacto); `null` = todos. */
+  instrument: string | null;
+  /** Filtro por broker (valor exacto); `null` = todos. */
+  broker: string | null;
   /** Vista de duplicados activa. Excluye carpeta/colección/tag. */
   duplicates: boolean;
   /** Vista de recientes activa. Excluye carpeta/colección/tag/duplicados. */
@@ -22,6 +26,8 @@ interface UiState {
   setCollectionId: (value: number | null) => void;
   setTagId: (value: number | null) => void;
   setStatus: (value: StrategyStatus | null) => void;
+  setInstrument: (value: string | null) => void;
+  setBroker: (value: string | null) => void;
   setDuplicates: (value: boolean) => void;
   setRecent: (value: boolean) => void;
   setOrphans: (value: boolean) => void;
@@ -33,6 +39,8 @@ export const useUiStore = create<UiState>((set) => ({
   collectionId: null,
   tagId: null,
   status: null,
+  instrument: null,
+  broker: null,
   duplicates: false,
   recent: false,
   orphans: false,
@@ -44,6 +52,8 @@ export const useUiStore = create<UiState>((set) => ({
   setTagId: (tagId) =>
     set({ tagId, folderId: null, collectionId: null, duplicates: false, recent: false, orphans: false }),
   setStatus: (status) => set({ status }),
+  setInstrument: (instrument) => set({ instrument }),
+  setBroker: (broker) => set({ broker }),
   setDuplicates: (duplicates) =>
     set({ duplicates, folderId: null, collectionId: null, tagId: null, recent: false, orphans: false }),
   setRecent: (recent) =>

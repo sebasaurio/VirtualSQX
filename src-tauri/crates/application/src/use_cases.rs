@@ -8,15 +8,16 @@ use std::path::Path;
 use serde::Serialize;
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
-use sqx_domain::strategy::{FileHash, Strategy, StrategyStatus};
+use sqx_domain::strategy::{FileHash, Strategy, StrategyMetadata, StrategyStatus};
 use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    CollectionCount, CollectionRepository, FileSystemPort, FolderCount, HasherPort, LibraryStats,
-    SourceFolderRepository, SqxParser, StrategyHistoryEntry, StrategyHistoryRepository,
-    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionCount, CollectionRepository, FileSystemPort, FolderCount, HasherPort, LibraryFacets,
+    LibraryStats, SourceFolderRepository, SqxParser, StrategyHistoryEntry,
+    StrategyHistoryRepository, StrategyListItem, StrategyRepository, TagRepository,
+    VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -25,6 +26,40 @@ pub struct ScanSummary {
     pub added: usize,
     pub updated: usize,
     pub scanned: usize,
+    /// Tags sugeridos por estrategia (broker + instrumento) para aplicar tras el scan.
+    #[serde(default)]
+    pub auto_tags: Vec<AutoTag>,
+}
+
+/// Tags automáticos sugeridos para una estrategia durante el scan.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AutoTag {
+    pub strategy_id: i64,
+    pub tags: Vec<String>,
+}
+
+/// Devuelve los tags que se deberían añadir automáticamente a una estrategia
+/// a partir de sus metadatos: el broker (p.ej. `exness`) y la base del
+/// instrumento sin el postfix del broker (p.ej. `XAUUSD` de `XAUUSD_exness`).
+pub fn auto_tag_names(meta: &StrategyMetadata) -> Vec<String> {
+    let mut tags = Vec::new();
+    if let Some(broker) = &meta.broker {
+        let broker = broker.trim();
+        if !broker.is_empty() {
+            tags.push(broker.to_lowercase());
+        }
+    }
+    if let Some(instrument) = &meta.instrument {
+        let base = instrument
+            .rsplit_once('_')
+            .map(|(base, _)| base)
+            .unwrap_or(instrument.as_str())
+            .trim();
+        if !base.is_empty() {
+            tags.push(base.to_string());
+        }
+    }
+    tags
 }
 
 /// Añade una carpeta fuente a la biblioteca.
@@ -84,6 +119,7 @@ pub fn scan_source_folder<
         added: 0,
         updated: 0,
         scanned: files.len(),
+        auto_tags: Vec::new(),
     };
 
     for path in files {
@@ -114,6 +150,13 @@ pub fn scan_source_folder<
                 existing.broker = parsed.broker.clone();
                 repo.update(&existing)?;
                 summary.updated += 1;
+                let tags = auto_tag_names(&parsed);
+                if !tags.is_empty() {
+                    summary.auto_tags.push(AutoTag {
+                        strategy_id: existing.id,
+                        tags,
+                    });
+                }
             }
             None => {
                 let strategy = Strategy {
@@ -121,11 +164,11 @@ pub fn scan_source_folder<
                     file_path,
                     file_name,
                     display_name,
-                    symbol: parsed.symbol,
-                    timeframe: parsed.timeframe,
+                    symbol: parsed.symbol.clone(),
+                    timeframe: parsed.timeframe.clone(),
                     direction: parsed.direction,
-                    instrument: parsed.instrument,
-                    broker: parsed.broker,
+                    instrument: parsed.instrument.clone(),
+                    broker: parsed.broker.clone(),
                     status: StrategyStatus::Unorganized,
                     file_hash: Some(FileHash::new(hash)),
                     file_size: Some(meta.size),
@@ -134,8 +177,15 @@ pub fn scan_source_folder<
                     last_seen_at: now,
                     notes: String::new(),
                 };
-                repo.insert(&strategy)?;
+                let id = repo.insert(&strategy)?;
                 summary.added += 1;
+                let tags = auto_tag_names(&parsed);
+                if !tags.is_empty() {
+                    summary.auto_tags.push(AutoTag {
+                        strategy_id: id,
+                        tags,
+                    });
+                }
             }
         }
     }
@@ -160,6 +210,38 @@ pub fn list_strategy_items<R: StrategyRepository>(
     search: Option<&str>,
 ) -> Result<Vec<StrategyListItem>> {
     repo.list_with_folder(folder_id, status, search)
+}
+
+/// Lista estrategias combinando filtros de estado, búsqueda, instrumento y
+/// broker (filtros de instrumento/broker aplicados en memoria sobre la vista).
+pub fn list_filtered_strategy_items<R: StrategyRepository>(
+    repo: &R,
+    folder_id: Option<i64>,
+    status: Option<StrategyStatus>,
+    search: Option<&str>,
+    instrument: Option<&str>,
+    broker: Option<&str>,
+) -> Result<Vec<StrategyListItem>> {
+    let mut items = repo.list_with_folder(folder_id, status, search)?;
+    if let Some(inst) = instrument.filter(|s| !s.is_empty()) {
+        items.retain(|i| {
+            i.strategy
+                .instrument
+                .as_deref()
+                .map(|v| v.eq_ignore_ascii_case(inst))
+                .unwrap_or(false)
+        });
+    }
+    if let Some(br) = broker.filter(|s| !s.is_empty()) {
+        items.retain(|i| {
+            i.strategy
+                .broker
+                .as_deref()
+                .map(|v| v.eq_ignore_ascii_case(br))
+                .unwrap_or(false)
+        });
+    }
+    Ok(items)
 }
 
 // ---------------------------------------------------------------------------
@@ -535,6 +617,11 @@ pub fn list_duplicates<R: StrategyRepository>(
     repo.list_duplicates()
 }
 
+/// Valores distintos de instrumento y broker presentes en la biblioteca.
+pub fn library_facets<R: StrategyRepository>(repo: &R) -> Result<LibraryFacets> {
+    repo.facets()
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -549,6 +636,26 @@ mod tests {
     use super::*;
     use crate::ports::StatusCount;
     use std::collections::HashMap;
+
+    #[test]
+    fn auto_tag_names_uses_broker_and_instrument_base() {
+        let meta = StrategyMetadata {
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            instrument: Some("XAUUSD_exness".to_string()),
+            broker: Some("Exness".to_string()),
+        };
+        assert_eq!(auto_tag_names(&meta), vec!["exness", "XAUUSD"]);
+    }
+
+    #[test]
+    fn auto_tag_names_empty_without_metadata() {
+        assert_eq!(
+            auto_tag_names(&StrategyMetadata::default()),
+            Vec::<String>::new()
+        );
+    }
     use std::path::PathBuf;
 
     struct MemStrategyRepo {
@@ -815,6 +922,28 @@ mod tests {
                     count: members.len() as i64,
                 })
                 .collect())
+        }
+        fn facets(&self) -> Result<LibraryFacets> {
+            let mut instruments: Vec<String> = Vec::new();
+            let mut brokers: Vec<String> = Vec::new();
+            for s in &self.items {
+                if let Some(i) = &s.instrument {
+                    if !i.is_empty() && !instruments.iter().any(|v| v == i) {
+                        instruments.push(i.clone());
+                    }
+                }
+                if let Some(b) = &s.broker {
+                    if !b.is_empty() && !brokers.iter().any(|v| v == b) {
+                        brokers.push(b.clone());
+                    }
+                }
+            }
+            instruments.sort();
+            brokers.sort();
+            Ok(LibraryFacets {
+                instruments,
+                brokers,
+            })
         }
     }
 

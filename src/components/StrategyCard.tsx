@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FolderSearch,
   GripVertical,
+  Info,
   MessageSquare,
   Plus,
   Square,
@@ -58,6 +59,8 @@ interface StrategyCardProps {
   onOpenFile?: () => void;
   onRevealFile?: () => void;
   onSetNotes?: (notes: string) => void;
+  /** Abre el panel de detalle de la estrategia. */
+  onOpenDetail?: () => void;
   /** Modo selección: muestra checkbox y permite elegir sin arrastrar. */
   selectMode?: boolean;
   selected?: boolean;
@@ -75,6 +78,7 @@ export function StrategyCard({
   onOpenFile,
   onRevealFile,
   onSetNotes,
+  onOpenDetail,
   selectMode,
   selected,
   onToggleSelect,
@@ -309,6 +313,15 @@ export function StrategyCard({
             </button>
           )}
           <HistoryButton strategyId={strategy.id} />
+          {onOpenDetail && (
+            <button
+              className="shrink-0 rounded p-0.5 text-muted transition hover:text-accent"
+              title="Detalles de la estrategia"
+              onClick={onOpenDetail}
+            >
+              <Info className="h-3 w-3" />
+            </button>
+          )}
         </div>
       </div>
 

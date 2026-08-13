@@ -6,6 +6,7 @@ import type {
   CollectionCount,
   DuplicateGroup,
   FolderCount,
+  LibraryFacets,
   LibraryStats,
   ScanSummary,
   SourceFolder,
@@ -52,6 +53,8 @@ export const api = {
   libraryCounts: () =>
     call<[FolderCount[], CollectionCount[]]>("library_counts"),
 
+  libraryFacets: () => call<LibraryFacets>("library_facets"),
+
   listOrphans: () => call<StrategyListItem[]>("list_orphan_strategies"),
 
   removeStrategy: (strategyId: number) => call<void>("remove_strategy", { strategyId }),
@@ -77,11 +80,15 @@ export const api = {
     folderId?: number | null;
     status?: StrategyStatus | null;
     search?: string;
+    instrument?: string | null;
+    broker?: string | null;
   } = {}) =>
     call<StrategyListItem[]>("list_strategies", {
       folderId: opts.folderId ?? null,
       status: opts.status ?? null,
       search: opts.search?.length ? opts.search : null,
+      instrument: opts.instrument?.length ? opts.instrument : null,
+      broker: opts.broker?.length ? opts.broker : null,
     }),
 
   moveStrategyToFolder: (strategyId: number, folderId: number | null) =>

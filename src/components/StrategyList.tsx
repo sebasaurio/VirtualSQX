@@ -17,6 +17,7 @@ interface StrategyListProps {
   onOpenFile?: (filePath: string) => void;
   onRevealFile?: (filePath: string) => void;
   onSetNotes?: (strategyId: number, notes: string) => void;
+  onOpenDetail?: (strategyId: number) => void;
   selectMode?: boolean;
   selectedIds?: Set<number>;
   onToggleSelect?: (strategyId: number) => void;
@@ -35,6 +36,7 @@ export function StrategyList({
   onOpenFile,
   onRevealFile,
   onSetNotes,
+  onOpenDetail,
   selectMode,
   selectedIds,
   onToggleSelect,
@@ -69,6 +71,9 @@ export function StrategyList({
           onOpenFile: onOpenFile ? () => onOpenFile(item.strategy.file_path) : undefined,
           onRevealFile: onRevealFile
             ? () => onRevealFile(item.strategy.file_path)
+            : undefined,
+          onOpenDetail: onOpenDetail
+            ? () => onOpenDetail(item.strategy.id)
             : undefined,
           selectMode,
           selected: selectedIds?.has(item.strategy.id),

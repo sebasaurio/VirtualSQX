@@ -77,6 +77,15 @@ pub trait StrategyRepository {
     fn folder_counts(&self) -> Result<Vec<FolderCount>>;
     /// Estrategias por colección.
     fn collection_counts(&self) -> Result<Vec<CollectionCount>>;
+    /// Valores distintos de instrumento y broker (para los filtros).
+    fn facets(&self) -> Result<LibraryFacets>;
+}
+
+/// Valores distintos de instrumento y broker presentes en la biblioteca.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct LibraryFacets {
+    pub instruments: Vec<String>,
+    pub brokers: Vec<String>,
 }
 
 /// Grupo de estrategias con el mismo contenido (hash).
