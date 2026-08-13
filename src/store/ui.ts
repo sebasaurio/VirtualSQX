@@ -13,12 +13,15 @@ interface UiState {
   status: StrategyStatus | null;
   /** Vista de duplicados activa. Excluye carpeta/colección/tag. */
   duplicates: boolean;
+  /** Vista de recientes activa. Excluye carpeta/colección/tag/duplicados. */
+  recent: boolean;
   setSearch: (value: string) => void;
   setFolderId: (value: number | null) => void;
   setCollectionId: (value: number | null) => void;
   setTagId: (value: number | null) => void;
   setStatus: (value: StrategyStatus | null) => void;
   setDuplicates: (value: boolean) => void;
+  setRecent: (value: boolean) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -28,11 +31,17 @@ export const useUiStore = create<UiState>((set) => ({
   tagId: null,
   status: null,
   duplicates: false,
+  recent: false,
   setSearch: (search) => set({ search }),
-  setFolderId: (folderId) => set({ folderId, collectionId: null, tagId: null, duplicates: false }),
-  setCollectionId: (collectionId) => set({ collectionId, folderId: null, tagId: null, duplicates: false }),
-  setTagId: (tagId) => set({ tagId, folderId: null, collectionId: null, duplicates: false }),
+  setFolderId: (folderId) =>
+    set({ folderId, collectionId: null, tagId: null, duplicates: false, recent: false }),
+  setCollectionId: (collectionId) =>
+    set({ collectionId, folderId: null, tagId: null, duplicates: false, recent: false }),
+  setTagId: (tagId) =>
+    set({ tagId, folderId: null, collectionId: null, duplicates: false, recent: false }),
   setStatus: (status) => set({ status }),
   setDuplicates: (duplicates) =>
-    set({ duplicates, folderId: null, collectionId: null, tagId: null }),
+    set({ duplicates, folderId: null, collectionId: null, tagId: null, recent: false }),
+  setRecent: (recent) =>
+    set({ recent, folderId: null, collectionId: null, tagId: null, duplicates: false }),
 }));

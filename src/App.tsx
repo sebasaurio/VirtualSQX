@@ -37,8 +37,10 @@ export default function App() {
   const tagId = useUiStore((s) => s.tagId);
   const status = useUiStore((s) => s.status);
   const duplicates = useUiStore((s) => s.duplicates);
+  const recent = useUiStore((s) => s.recent);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
+  const setRecent = useUiStore((s) => s.setRecent);
   const setTagId = useUiStore((s) => s.setTagId);
   const setStatus = useUiStore((s) => s.setStatus);
   const setDuplicates = useUiStore((s) => s.setDuplicates);
@@ -97,6 +99,11 @@ export default function App() {
     queryFn: api.listDuplicates,
   });
 
+  const recentQuery = useQuery({
+    queryKey: ["recent"],
+    queryFn: () => api.listRecent(20),
+  });
+
   const strategiesQuery = useQuery({
     queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch, status, duplicates],
     queryFn: () => {
@@ -116,6 +123,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["tags"] });
     queryClient.invalidateQueries({ queryKey: ["library_stats"] });
     queryClient.invalidateQueries({ queryKey: ["duplicates"] });
+    queryClient.invalidateQueries({ queryKey: ["recent"] });
   };
 
   useEffect(() => {
@@ -327,6 +335,7 @@ export default function App() {
   const tags: Tag[] = tagsQuery.data ?? [];
   const folderName = useMemo(() => {
     if (duplicates) return "Duplicados";
+    if (recent) return "Recientes";
     if (tagId != null) {
       return `#${tags.find((t) => t.id === tagId)?.name ?? "tag"}`;
     }
@@ -335,11 +344,12 @@ export default function App() {
     }
     if (folderId === null) return "Unorganized";
     return folders.find((f) => f.id === folderId)?.name ?? "Carpeta";
-  }, [folders, collections, tags, folderId, collectionId, tagId, duplicates]);
+  }, [folders, collections, tags, folderId, collectionId, tagId, duplicates, recent]);
 
   const items: StrategyListItem[] = strategiesQuery.data ?? [];
   const duplicateGroups = duplicatesQuery.data ?? [];
   const duplicatesCount = duplicateGroups.reduce((acc, g) => acc + g.count, 0);
+  const recentItems = recentQuery.data ?? [];
 
   const sortedItems = useMemo(() => {
     const arr = [...items];
@@ -412,6 +422,8 @@ export default function App() {
             duplicates={duplicates}
             onSelectDuplicates={() => setDuplicates(true)}
             duplicatesCount={duplicatesCount}
+            recent={recent}
+            onSelectRecent={() => setRecent(true)}
             onCreateFolder={(name, parentId) =>
               api.createVirtualFolder(name, parentId).then(() => invalidateAll())
             }
@@ -511,7 +523,9 @@ export default function App() {
                 <span className="text-xs text-muted">
                   {duplicates
                     ? `${duplicatesCount} estrategias`
-                    : `${strategiesQuery.data?.length ?? "…"} estrategias`}
+                    : recent
+                      ? `${recentItems.length} estrategias`
+                      : `${strategiesQuery.data?.length ?? "…"} estrategias`}
                 </span>
               </div>
             </header>
@@ -533,7 +547,7 @@ export default function App() {
                 />
               </div>
             )}
-            {!duplicates && (
+            {!duplicates && !recent && (
               <div className="mb-3">
                 <StatusFilter
                   selected={status}
@@ -557,9 +571,9 @@ export default function App() {
               />
             ) : (
               <StrategyList
-                items={sortedItems}
+                items={recent ? recentItems : sortedItems}
                 tags={tags}
-                isLoading={strategiesQuery.isLoading}
+                isLoading={recent ? recentQuery.isLoading : strategiesQuery.isLoading}
                 search={debouncedSearch}
                 onSetStatus={(strategyId, status) =>
                   statusMutation.mutate({ strategyId, status })

@@ -182,6 +182,19 @@ pub fn create_virtual_folder<R: VirtualFolderRepository>(
     Ok(VirtualFolder { id, ..folder })
 }
 
+/// Marca la estrategia que coincide con la ruta como «vista ahora».
+pub fn mark_strategy_seen<R: StrategyRepository>(repo: &mut R, file_path: &str) -> Result<()> {
+    repo.mark_seen_by_path(file_path)
+}
+
+/// Devuelve las `limit` estrategias vistas más recientemente.
+pub fn list_recent_strategies<R: StrategyRepository>(
+    repo: &R,
+    limit: i64,
+) -> Result<Vec<StrategyListItem>> {
+    repo.list_recent(limit)
+}
+
 /// Mueve una carpeta virtual una posición arriba (`-1`) o abajo (`1`).
 pub fn move_virtual_folder<R: VirtualFolderRepository>(
     repo: &mut R,
@@ -678,6 +691,27 @@ mod tests {
                     strategies,
                 })
                 .collect())
+        }
+        fn mark_seen_by_path(&mut self, file_path: &str) -> Result<()> {
+            let now = now_unix();
+            if let Some(s) = self.items.iter_mut().find(|s| s.file_path == file_path) {
+                s.last_seen_at = now;
+            }
+            Ok(())
+        }
+        fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>> {
+            let mut all: Vec<StrategyListItem> = self
+                .items
+                .iter()
+                .map(|s| StrategyListItem {
+                    strategy: s.clone(),
+                    folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                    tags: self.tags_of(&s.id),
+                })
+                .collect();
+            all.sort_by(|a, b| b.strategy.last_seen_at.cmp(&a.strategy.last_seen_at));
+            all.truncate(limit.max(0) as usize);
+            Ok(all)
         }
     }
 

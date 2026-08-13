@@ -470,7 +470,12 @@ fn list_tag_strategies(
 
 /// Abre un archivo de estrategia con su aplicación asociada (Windows).
 #[tauri::command]
-fn open_strategy_file(file_path: String) -> Result<()> {
+fn open_strategy_file(state: State<'_, AppState>, file_path: String) -> Result<()> {
+    {
+        let mut store = state.store.lock().unwrap();
+        let mut repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::mark_strategy_seen(&mut repo, &file_path)?;
+    }
     let output = std::process::Command::new("cmd")
         .arg("/C")
         .arg("start")
@@ -479,6 +484,14 @@ fn open_strategy_file(file_path: String) -> Result<()> {
         .spawn()?;
     drop(output);
     Ok(())
+}
+
+/// Lista las estrategias vistas más recientemente.
+#[tauri::command]
+fn list_recent_strategies(state: State<'_, AppState>, limit: i64) -> Result<Vec<StrategyListItem>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::list_recent_strategies(&repo, limit)
 }
 
 /// Muestra un archivo en el Explorador de Windows (seleccionado).
@@ -578,6 +591,7 @@ pub fn run() {
             delete_tag,
             list_tag_strategies,
             open_strategy_file,
+            list_recent_strategies,
             reveal_strategy_in_explorer,
             app_data_path,
             open_data_dir,

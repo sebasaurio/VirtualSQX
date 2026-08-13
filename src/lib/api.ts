@@ -42,6 +42,8 @@ export const api = {
 
   listDuplicates: () => call<DuplicateGroup[]>("list_duplicates"),
 
+  listRecent: (limit: number) => call<StrategyListItem[]>("list_recent_strategies", { limit }),
+
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),
 

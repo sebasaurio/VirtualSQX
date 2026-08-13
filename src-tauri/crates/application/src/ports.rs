@@ -67,6 +67,10 @@ pub trait StrategyRepository {
     fn stats(&self) -> Result<LibraryStats>;
     /// Estrategias con el mismo hash (posibles duplicados entre carpetas).
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>>;
+    /// Marca la estrategia que coincide con la ruta como «vista ahora».
+    fn mark_seen_by_path(&mut self, file_path: &str) -> Result<()>;
+    /// Las `limit` estrategias vistas más recientemente.
+    fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>>;
 }
 
 /// Grupo de estrategias con el mismo contenido (hash).

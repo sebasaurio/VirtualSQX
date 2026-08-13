@@ -200,19 +200,22 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn update(&mut self, strategy: &Strategy) -> Result<()> {
         self.conn.execute(
-            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, status=?7, file_hash=?8, file_size=?9, created_at=?10, updated_at=?11, last_seen_at=?12 WHERE id=?13",
+            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, status=?7, file_hash=?8, file_size=?9, created_at=?10, updated_at=?11, last_seen_at=?12, notes=?14 WHERE id=?13",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
                 strategy.display_name,
                 strategy.symbol,
                 strategy.timeframe,
+                strategy.direction.map(direction_str),
+                strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
                 strategy.created_at,
                 strategy.updated_at,
                 strategy.last_seen_at,
                 strategy.id,
+                strategy.notes,
             ],
         )?;
         Ok(())
@@ -489,6 +492,26 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
             }
         }
         Ok(groups)
+    }
+
+    fn mark_seen_by_path(&mut self, file_path: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE strategies SET last_seen_at = ?1, updated_at = ?1 WHERE file_path = ?2",
+            rusqlite::params![sqx_application::use_cases::now_unix(), file_path],
+        )?;
+        Ok(())
+    }
+
+    fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
+             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
+             FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             ORDER BY s.last_seen_at DESC, s.id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![limit], row_to_strategy_item)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }
 
@@ -1162,6 +1185,52 @@ mod tests {
         )
         .unwrap();
         assert_eq!(items[0].strategy.notes, "  probar en EURUSD  ");
+    }
+
+    #[test]
+    fn recent_and_mark_seen() {
+        use sqx_application::use_cases::{list_recent_strategies, mark_strategy_seen};
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let mut ids = Vec::new();
+        for n in 0..3 {
+            let strategy = Strategy {
+                id: 0,
+                file_path: format!("C:\\SQX\\s{n}.sqx"),
+                file_name: format!("s{n}.sqx"),
+                display_name: format!("S{n}"),
+                symbol: Some("X".to_string()),
+                timeframe: Some("H1".to_string()),
+                direction: Some(Direction::Long),
+                status: StrategyStatus::Unorganized,
+                file_hash: None,
+                file_size: None,
+                created_at: n,
+                updated_at: n,
+                last_seen_at: n,
+                notes: String::new(),
+            };
+            let id = {
+                let mut repo = SqliteStrategyRepository::new(store.conn());
+                repo.insert(&strategy).unwrap()
+            };
+            ids.push(id);
+        }
+
+        let recent =
+            list_recent_strategies(&SqliteStrategyRepository::new(store.conn()), 2).unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].strategy.id, ids[2]);
+
+        mark_strategy_seen(
+            &mut SqliteStrategyRepository::new(store.conn()),
+            "C:\\SQX\\s0.sqx",
+        )
+        .unwrap();
+        let recent =
+            list_recent_strategies(&SqliteStrategyRepository::new(store.conn()), 3).unwrap();
+        assert_eq!(recent[0].strategy.id, ids[0]);
     }
 
     #[test]

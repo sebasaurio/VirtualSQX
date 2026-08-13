@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -368,6 +369,8 @@ interface SidebarProps {
   duplicates: boolean;
   onSelectDuplicates: () => void;
   duplicatesCount: number;
+  recent: boolean;
+  onSelectRecent: () => void;
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
@@ -408,6 +411,8 @@ export function Sidebar({
   duplicates,
   onSelectDuplicates,
   duplicatesCount,
+  recent,
+  onSelectRecent,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -520,6 +525,19 @@ export function Sidebar({
           >
             <Plus className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* Recientes: estrategias vistas más recientemente */}
+        <div
+          onClick={onSelectRecent}
+          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
+            recent
+              ? "bg-surface-2 font-medium text-accent"
+              : "text-foreground/80 hover:bg-surface-2"
+          }`}
+        >
+          <Clock className={`h-4 w-4 ${recent ? "text-accent" : "text-muted"}`} />
+          <span className="min-w-0 flex-1 truncate">Recientes</span>
         </div>
 
         {/* Duplicados: vista de estrategias con el mismo contenido */}
