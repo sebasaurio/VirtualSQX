@@ -1,12 +1,15 @@
 import { Inbox } from "lucide-react";
 import type { StrategyListItem, StrategyStatus, Tag } from "../types";
 import { StrategyCard } from "./StrategyCard";
+import { StrategyListRow } from "./StrategyListRow";
 
 interface StrategyListProps {
   items: StrategyListItem[];
   tags: Tag[];
   isLoading: boolean;
   search: string;
+  /** Vista compacta (filas en columnas) en lugar de tarjetas. */
+  compact?: boolean;
   onSetStatus?: (strategyId: number, status: StrategyStatus) => void;
   onRemoveFromCollection?: (strategyId: number) => void;
   onAddTag?: (strategyId: number, name: string) => void;
@@ -24,6 +27,7 @@ export function StrategyList({
   tags,
   isLoading,
   search,
+  compact,
   onSetStatus,
   onRemoveFromCollection,
   onAddTag,
@@ -54,32 +58,46 @@ export function StrategyList({
 
   return (
     <div className="space-y-1.5">
-      {items.map((item) => (
-        <StrategyCard
-          key={item.strategy.id}
-          strategy={item.strategy}
-          tags={item.tags}
-          allTags={tags}
-          onSetStatus={
-            onSetStatus
-              ? (status) => onSetStatus(item.strategy.id, status)
-              : undefined
-          }
-          onRemoveFromCollection={
-            onRemoveFromCollection
-              ? () => onRemoveFromCollection(item.strategy.id)
-              : undefined
-          }
-          onAddTag={onAddTag ? (name) => onAddTag(item.strategy.id, name) : undefined}
-          onRemoveTag={onRemoveTag ? (name) => onRemoveTag(item.strategy.id, name) : undefined}
-          onOpenFile={onOpenFile ? () => onOpenFile(item.strategy.file_path) : undefined}
-          onRevealFile={onRevealFile ? () => onRevealFile(item.strategy.file_path) : undefined}
-          onSetNotes={onSetNotes ? (notes) => onSetNotes(item.strategy.id, notes) : undefined}
-          selectMode={selectMode}
-          selected={selectedIds?.has(item.strategy.id)}
-          onToggleSelect={onToggleSelect ? () => onToggleSelect(item.strategy.id) : undefined}
-        />
-      ))}
+      {items.map((item) => {
+        const common = {
+          key: item.strategy.id,
+          strategy: item.strategy,
+          tags: item.tags,
+          onSetStatus: onSetStatus
+            ? (status: StrategyStatus) => onSetStatus(item.strategy.id, status)
+            : undefined,
+          onOpenFile: onOpenFile ? () => onOpenFile(item.strategy.file_path) : undefined,
+          onRevealFile: onRevealFile
+            ? () => onRevealFile(item.strategy.file_path)
+            : undefined,
+          selectMode,
+          selected: selectedIds?.has(item.strategy.id),
+          onToggleSelect: onToggleSelect
+            ? () => onToggleSelect(item.strategy.id)
+            : undefined,
+        };
+        if (compact) {
+          return <StrategyListRow {...common} />;
+        }
+        return (
+          <StrategyCard
+            {...common}
+            allTags={tags}
+            onRemoveFromCollection={
+              onRemoveFromCollection
+                ? () => onRemoveFromCollection(item.strategy.id)
+                : undefined
+            }
+            onAddTag={onAddTag ? (name) => onAddTag(item.strategy.id, name) : undefined}
+            onRemoveTag={
+              onRemoveTag ? (name) => onRemoveTag(item.strategy.id, name) : undefined
+            }
+            onSetNotes={
+              onSetNotes ? (notes) => onSetNotes(item.strategy.id, notes) : undefined
+            }
+          />
+        );
+      })}
     </div>
   );
 }

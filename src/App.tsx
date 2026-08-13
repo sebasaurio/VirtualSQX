@@ -3,7 +3,7 @@ import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { Download, Settings } from "lucide-react";
+import { Download, LayoutGrid, Rows3, Settings } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
@@ -56,6 +56,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [sortBy, setSortBy] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [listView, setListView] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
@@ -546,6 +547,19 @@ export default function App() {
                     <Download className="h-4 w-4" />
                   </button>
                 )}
+                {!duplicates && (
+                  <button
+                    onClick={() => setListView((v) => !v)}
+                    className="rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
+                    title={listView ? "Vista de tarjetas" : "Vista de lista compacta"}
+                  >
+                    {listView ? (
+                      <LayoutGrid className="h-4 w-4" />
+                    ) : (
+                      <Rows3 className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
                 <span className="text-xs text-muted">
                   {duplicates
                     ? `${duplicatesCount} estrategias`
@@ -615,6 +629,7 @@ export default function App() {
                 tags={tags}
                 isLoading={recent ? recentQuery.isLoading : strategiesQuery.isLoading}
                 search={debouncedSearch}
+                compact={listView}
                 onSetStatus={(strategyId, status) =>
                   statusMutation.mutate({ strategyId, status })
                 }
