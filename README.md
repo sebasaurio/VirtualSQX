@@ -29,7 +29,7 @@ La aplicación organiza la información; Windows conserva los archivos.
 MVP en construcción (V0.4). Funcionalidad actual:
 
 - Añadir carpeta fuente (dónde SQX genera las estrategias) y escanearla, con hash SHA-256 y sin duplicar registros; **escanear todas** de una vez; quitar carpetas fuente sin borrar archivos.
-- Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `lastSettings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe, dirección (Long/Short/Both), **instrumento** y **broker** (resuelto desde `<Brokers>` del `.sqx`).
+- Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `lastSettings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe, dirección (Long/Short/Both), **instrumento** y **broker** (resuelto desde `<Brokers>` del `.sqx`), **nombre legible del instrumento**, **motor** (p.ej. "MetaTrader5 (hedged)"), **indicadores de entrada/salida**, **gestión de dinero** (método, lote y SL/PT globales) y **firma de bloques** de lógica (buscable).
 - **Historial por estrategia**: registro de tags añadidos/quitados, movimientos de carpeta y colección, cambios de estado, notas y aperturas, con botón de historial en cada tarjeta.
 - **Carpetas virtuales** jerárquicas + **drag & drop** de estrategias entre carpetas (los archivos físicos jamás se mueven), y **reordenar** carpetas/colecciones con flechas.
 - **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.

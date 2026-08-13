@@ -16,4 +16,27 @@ fn parses_real_sqx_sample() {
     assert_eq!(meta.direction, Some(Direction::Long));
     assert_eq!(meta.instrument.as_deref(), Some("US100_NASDAQ_exness"));
     assert_eq!(meta.broker.as_deref(), Some("Exness"));
+    assert_eq!(
+        meta.instrument_name.as_deref(),
+        Some("USA 100 Technical Index")
+    );
+    assert_eq!(meta.instrument_base.as_deref(), Some("USATECHIDXUSD"));
+    assert_eq!(meta.engine.as_deref(), Some("MetaTrader5 (hedged)"));
+    assert_eq!(meta.entry_indicators.as_deref(), Some("TrueRange"));
+    assert_eq!(meta.exit_indicators.as_deref(), Some("BollingerBands"));
+    assert_eq!(meta.money_management.as_deref(), Some("FixedSize"));
+    assert_eq!(meta.lot_size, Some(0.1));
+    assert_eq!(meta.global_sl, Some(0.0));
+    assert_eq!(meta.global_pt, Some(0.0));
+    for block in [
+        "TrueRange",
+        "EnterAtStop",
+        "CloseAllPositions",
+        "MarketPositionIsLong",
+    ] {
+        assert!(
+            meta.logic_blocks.iter().any(|b| b == block),
+            "falta el bloque {block}"
+        );
+    }
 }

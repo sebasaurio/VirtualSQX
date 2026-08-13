@@ -64,6 +64,16 @@ fn parse_metadata(text: &str) -> StrategyMetadata {
         direction: parse_direction(text),
         instrument: parse_instrument(text),
         broker: parse_broker(text),
+        instrument_name: parse_instrument_name(text),
+        instrument_base: parse_instrument_base(text),
+        engine: parse_engine(text),
+        entry_indicators: parse_indicators(text, "Entry"),
+        exit_indicators: parse_indicators(text, "Exit"),
+        money_management: parse_money_management_type(text),
+        lot_size: parse_money_management_size(text),
+        global_sl: parse_global_slpt(text, "globalSL"),
+        global_pt: parse_global_slpt(text, "globalPT"),
+        logic_blocks: parse_logic_blocks(text),
     }
 }
 
@@ -122,6 +132,108 @@ static RE_SYMBOL_BROKER_ID: LazyLock<Regex> =
 static RE_BROKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<Broker\s+id="(\d+)"[^>]*name="([^"]*)""#).expect("valid regex")
 });
+static RE_USYMBOL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"uSymbol="([^"]*)""#).expect("valid regex"));
+static RE_USYMBOL_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"uSymbolName="([^"]*)""#).expect("valid regex"));
+static RE_ENGINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<Strategy\s+name="[^"]*"\s+engine="([^"]*)""#).expect("valid regex")
+});
+static RE_INDICATORS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<(Entry|Exit)Indicators\s+type="String">([^<]+)</(?:Entry|Exit)Indicators>"#)
+        .expect("valid regex")
+});
+static RE_MM_TYPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<MoneyManagement\s+type="([^"]+)""#).expect("valid regex"));
+static RE_MM_SIZE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r##"<Param\s+key="#Size#"[^>]*>([^<]*)</Param>"##).expect("valid regex")
+});
+static RE_SLPT_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<(globalSL|globalPT)>[\s\S]*?<values[^>]*>[\s\S]*?<value>([^<]+)</value>"#)
+        .expect("valid regex")
+});
+static RE_ITEM_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<Item\b[^>]*\bkey="([^"]+)""#).expect("valid regex"));
+
+/// Nombre legible del instrumento (`uSymbolName` del `lastSettings.xml`).
+/// El atributo solo existe en la definición del símbolo, así que se busca
+/// directamente en el texto.
+fn parse_instrument_name(text: &str) -> Option<String> {
+    let name = RE_USYMBOL_NAME.captures(text)?.get(1)?.as_str().trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+/// Símbolo base sin el postfix del broker (`uSymbol`, p.ej. "USATECHIDXUSD").
+fn parse_instrument_base(text: &str) -> Option<String> {
+    let base = RE_USYMBOL.captures(text)?.get(1)?.as_str().trim();
+    if base.is_empty() {
+        None
+    } else {
+        Some(base.to_string())
+    }
+}
+
+/// Plataforma para la que se generó la estrategia (`engine`).
+fn parse_engine(text: &str) -> Option<String> {
+    RE_ENGINE
+        .captures(text)
+        .map(|c| c[1].trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Indicadores de entrada o salida (`EntryIndicators` / `ExitIndicators`).
+fn parse_indicators(text: &str, which: &str) -> Option<String> {
+    for cap in RE_INDICATORS.captures_iter(text) {
+        if cap[1].trim() == which {
+            let value = cap[2].trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Método de gestión de dinero (`MoneyManagement type`).
+fn parse_money_management_type(text: &str) -> Option<String> {
+    RE_MM_TYPE
+        .captures(text)
+        .map(|c| c[1].trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Tamaño de lote de la gestión de dinero (param `#Size#`).
+fn parse_money_management_size(text: &str) -> Option<f64> {
+    RE_MM_SIZE
+        .captures(text)
+        .and_then(|c| c[1].trim().parse::<f64>().ok())
+}
+
+/// SL/PT globales en puntos (`<globalSL>/<globalPT>` del portfolio).
+fn parse_global_slpt(text: &str, which: &str) -> Option<f64> {
+    for cap in RE_SLPT_VALUE.captures_iter(text) {
+        if cap[1].trim() == which {
+            return cap[2].trim().parse::<f64>().ok();
+        }
+    }
+    None
+}
+
+/// Firma de bloques: claves únicas de todos los `<Item>` de la estrategia.
+fn parse_logic_blocks(text: &str) -> Vec<String> {
+    let mut blocks: Vec<String> = RE_ITEM_KEY
+        .captures_iter(text)
+        .map(|c| c[1].trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    blocks.sort();
+    blocks.dedup();
+    blocks
+}
 
 /// Instrumento subyacente: `instrumentName` del SymbolInfo (o `instrument`).
 fn parse_instrument(text: &str) -> Option<String> {

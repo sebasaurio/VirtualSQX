@@ -139,11 +139,60 @@ export function StrategyDetailPanel({
             }
           />
           <Row label="Instrumento" value={strategy.instrument ?? "—"} />
+          <Row
+            label="Nombre"
+            value={strategy.instrument_name ?? strategy.instrument_base ?? "—"}
+          />
           <Row label="Broker" value={strategy.broker ?? "—"} />
+          <Row label="Motor" value={strategy.engine ?? "—"} />
+          <Row
+            label="Entradas"
+            value={strategy.entry_indicators ?? "—"}
+          />
+          <Row
+            label="Salidas"
+            value={strategy.exit_indicators ?? "—"}
+          />
+          <Row
+            label="Gestión"
+            value={
+              strategy.money_management
+                ? `${strategy.money_management}${strategy.lot_size != null ? ` · ${strategy.lot_size} lote` : ""}`
+                : "—"
+            }
+          />
+          {(strategy.global_sl != null && strategy.global_sl > 0) ||
+          (strategy.global_pt != null && strategy.global_pt > 0) ? (
+            <Row
+              label="SL / PT"
+              value={`${strategy.global_sl ?? 0} / ${strategy.global_pt ?? 0}`}
+            />
+          ) : null}
           <Row label="Tamaño" value={fmtSize(strategy.file_size)} />
           <Row label="Creada" value={fmtDate(strategy.created_at)} />
           <Row label="Vista por última vez" value={fmtDate(strategy.last_seen_at)} />
         </div>
+
+        {/* Firma de bloques */}
+        {strategy.logic_blocks.length > 0 && (
+          <div className="mb-3">
+            <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted">
+              <TagIcon className="h-3 w-3" />
+              Bloques de lógica
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {strategy.logic_blocks.map((b) => (
+                <span
+                  key={b}
+                  className="rounded-full bg-surface px-2 py-0.5 text-[10px] text-muted"
+                  title={b}
+                >
+                  {b}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Acciones */}
         <div className="mb-3 flex gap-2">

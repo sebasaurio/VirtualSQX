@@ -27,6 +27,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "004_instrument_broker",
         include_str!("../migrations/004_instrument_broker.sql"),
     ),
+    (
+        "005_strategy_detail",
+        include_str!("../migrations/005_strategy_detail.sql"),
+    ),
 ];
 
 /// Ruta de datos de la aplicación: `%APPDATA%/SQXOrganizer`.
@@ -111,6 +115,15 @@ impl SqliteStore {
 fn row_to_strategy(row: &rusqlite::Row<'_>) -> rusqlite::Result<Strategy> {
     let status_raw: String = row.get(7)?;
     let direction_raw: Option<String> = row.get(6)?;
+    let blocks_raw: Option<String> = row.get(25)?;
+    let logic_blocks = blocks_raw
+        .map(|s| {
+            s.split('|')
+                .map(|b| b.to_string())
+                .filter(|b| !b.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(Strategy {
         id: row.get(0)?,
         file_path: row.get(1)?,
@@ -121,6 +134,16 @@ fn row_to_strategy(row: &rusqlite::Row<'_>) -> rusqlite::Result<Strategy> {
         direction: direction_raw.and_then(|d| parse_direction(&d)),
         instrument: row.get(14)?,
         broker: row.get(15)?,
+        instrument_name: row.get(16)?,
+        instrument_base: row.get(17)?,
+        engine: row.get(18)?,
+        entry_indicators: row.get(19)?,
+        exit_indicators: row.get(20)?,
+        money_management: row.get(21)?,
+        lot_size: row.get(22)?,
+        global_sl: row.get(23)?,
+        global_pt: row.get(24)?,
+        logic_blocks,
         status: parse_status(&status_raw),
         file_hash: row.get::<_, Option<String>>(8)?.map(FileHash::new),
         file_size: row.get(9)?,
@@ -166,7 +189,8 @@ fn direction_str(d: Direction) -> &'static str {
 // ---------------------------------------------------------------------------
 
 /// Añade la cláusula de búsqueda de texto (nombre, símbolo, timeframe,
-/// instrumento, broker y tags) a una consulta de estrategias.
+/// instrumento, broker, indicadores de entrada/salida, firma de bloques y
+/// tags) a una consulta de estrategias.
 fn push_search_clause(
     sql: &mut String,
     params: &mut Vec<Box<dyn rusqlite::ToSql>>,
@@ -174,11 +198,11 @@ fn push_search_clause(
     q: &str,
 ) {
     sql.push_str(&format!(
-        " AND ({p}display_name LIKE ? OR {p}file_name LIKE ? OR {p}symbol LIKE ? OR {p}timeframe LIKE ? OR {p}instrument LIKE ? OR {p}broker LIKE ? \
+        " AND ({p}display_name LIKE ? OR {p}file_name LIKE ? OR {p}symbol LIKE ? OR {p}timeframe LIKE ? OR {p}instrument LIKE ? OR {p}broker LIKE ? OR {p}instrument_name LIKE ? OR {p}instrument_base LIKE ? OR {p}engine LIKE ? OR {p}entry_indicators LIKE ? OR {p}exit_indicators LIKE ? OR {p}logic_blocks LIKE ? \
          OR EXISTS (SELECT 1 FROM strategy_tags st_s JOIN tags t_s ON t_s.id = st_s.tag_id WHERE st_s.strategy_id = {p}id AND t_s.name LIKE ?))"
     ));
     let like = format!("%{}%", q.trim());
-    for _ in 0..7 {
+    for _ in 0..13 {
         params.push(Box::new(like.clone()));
     }
 }
@@ -197,15 +221,15 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     fn by_path(&self, file_path: &str) -> Result<Option<Strategy>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker FROM strategies WHERE file_path = ?1")?;
+            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks FROM strategies WHERE file_path = ?1")?;
         let mut rows = stmt.query_map([file_path], row_to_strategy)?;
         Ok(rows.next().transpose()?)
     }
 
     fn insert(&mut self, strategy: &Strategy) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, instrument, broker, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -215,6 +239,16 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.direction.map(direction_str),
                 strategy.instrument,
                 strategy.broker,
+                strategy.instrument_name,
+                strategy.instrument_base,
+                strategy.engine,
+                strategy.entry_indicators,
+                strategy.exit_indicators,
+                strategy.money_management,
+                strategy.lot_size,
+                strategy.global_sl,
+                strategy.global_pt,
+                strategy.logic_blocks.join("|"),
                 strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
@@ -229,7 +263,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn update(&mut self, strategy: &Strategy) -> Result<()> {
         self.conn.execute(
-            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, instrument=?7, broker=?8, status=?9, file_hash=?10, file_size=?11, created_at=?12, updated_at=?13, last_seen_at=?14, notes=?16 WHERE id=?15",
+            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, instrument=?7, broker=?8, instrument_name=?9, instrument_base=?10, engine=?11, entry_indicators=?12, exit_indicators=?13, money_management=?14, lot_size=?15, global_sl=?16, global_pt=?17, logic_blocks=?18, status=?19, file_hash=?20, file_size=?21, created_at=?22, updated_at=?23, last_seen_at=?24, notes=?26 WHERE id=?25",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -239,6 +273,16 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.direction.map(direction_str),
                 strategy.instrument,
                 strategy.broker,
+                strategy.instrument_name,
+                strategy.instrument_base,
+                strategy.engine,
+                strategy.entry_indicators,
+                strategy.exit_indicators,
+                strategy.money_management,
+                strategy.lot_size,
+                strategy.global_sl,
+                strategy.global_pt,
+                strategy.logic_blocks.join("|"),
                 strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
@@ -254,7 +298,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list(&self, status: Option<StrategyStatus>, search: Option<&str>) -> Result<Vec<Strategy>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker FROM strategies WHERE 1=1",
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks FROM strategies WHERE 1=1",
         );
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -282,7 +326,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -396,7 +440,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -429,7 +473,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st2 JOIN tags t ON t.id = st2.tag_id WHERE st2.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -502,7 +546,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -548,7 +592,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -588,13 +632,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
-    let tags_raw: Option<String> = row.get(17)?;
+    let tags_raw: Option<String> = row.get(27)?;
     let tags = tags_raw
         .map(|s| s.split('\u{1}').map(|t| t.to_string()).collect())
         .unwrap_or_default();
     Ok(StrategyListItem {
         strategy: row_to_strategy(row)?,
-        folder_id: row.get(16)?,
+        folder_id: row.get(26)?,
         tags,
     })
 }
@@ -1167,6 +1211,16 @@ mod tests {
             direction: Some(Direction::Long),
             instrument: None,
             broker: None,
+            instrument_name: None,
+            instrument_base: None,
+            engine: None,
+            entry_indicators: None,
+            exit_indicators: None,
+            money_management: None,
+            lot_size: None,
+            global_sl: None,
+            global_pt: None,
+            logic_blocks: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1253,6 +1307,16 @@ mod tests {
             direction: Some(Direction::Long),
             instrument: None,
             broker: None,
+            instrument_name: None,
+            instrument_base: None,
+            engine: None,
+            entry_indicators: None,
+            exit_indicators: None,
+            money_management: None,
+            lot_size: None,
+            global_sl: None,
+            global_pt: None,
+            logic_blocks: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1315,6 +1379,16 @@ mod tests {
             direction: Some(Direction::Long),
             instrument: None,
             broker: None,
+            instrument_name: None,
+            instrument_base: None,
+            engine: None,
+            entry_indicators: None,
+            exit_indicators: None,
+            money_management: None,
+            lot_size: None,
+            global_sl: None,
+            global_pt: None,
+            logic_blocks: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1363,6 +1437,16 @@ mod tests {
                 direction: Some(Direction::Long),
                 instrument: None,
                 broker: None,
+                instrument_name: None,
+                instrument_base: None,
+                engine: None,
+                entry_indicators: None,
+                exit_indicators: None,
+                money_management: None,
+                lot_size: None,
+                global_sl: None,
+                global_pt: None,
+                logic_blocks: Vec::new(),
                 status: StrategyStatus::Unorganized,
                 file_hash: None,
                 file_size: None,
@@ -1499,6 +1583,16 @@ mod tests {
             direction: Some(Direction::Long),
             instrument: None,
             broker: None,
+            instrument_name: None,
+            instrument_base: None,
+            engine: None,
+            entry_indicators: None,
+            exit_indicators: None,
+            money_management: None,
+            lot_size: None,
+            global_sl: None,
+            global_pt: None,
+            logic_blocks: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,

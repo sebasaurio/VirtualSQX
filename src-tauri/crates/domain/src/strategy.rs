@@ -78,6 +78,26 @@ pub struct Strategy {
     pub instrument: Option<String>,
     /// Broker/data feed (resuelto desde `<Brokers>` del `.sqx`).
     pub broker: Option<String>,
+    /// Nombre legible del instrumento (p.ej. "USA 100 Technical Index").
+    pub instrument_name: Option<String>,
+    /// Símbolo base sin el postfix del broker (p.ej. "USATECHIDXUSD").
+    pub instrument_base: Option<String>,
+    /// Plataforma para la que se generó la estrategia (p.ej. "MetaTrader5 (hedged)").
+    pub engine: Option<String>,
+    /// Indicadores que generan las entradas (p.ej. "TrueRange").
+    pub entry_indicators: Option<String>,
+    /// Indicadores que generan las salidas (p.ej. "BollingerBands").
+    pub exit_indicators: Option<String>,
+    /// Método de gestión de dinero (p.ej. "FixedSize").
+    pub money_management: Option<String>,
+    /// Tamaño de lote configurado en la gestión de dinero.
+    pub lot_size: Option<f64>,
+    /// Stop loss global en puntos (0 = sin SL global).
+    pub global_sl: Option<f64>,
+    /// Take profit global en puntos (0 = sin PT global).
+    pub global_pt: Option<f64>,
+    /// Bloques de lógica usados por la estrategia (firma de bloques).
+    pub logic_blocks: Vec<String>,
     pub status: StrategyStatus,
     pub file_hash: Option<FileHash>,
     pub file_size: Option<u64>,
@@ -97,6 +117,16 @@ pub struct StrategyMetadata {
     pub direction: Option<Direction>,
     pub instrument: Option<String>,
     pub broker: Option<String>,
+    pub instrument_name: Option<String>,
+    pub instrument_base: Option<String>,
+    pub engine: Option<String>,
+    pub entry_indicators: Option<String>,
+    pub exit_indicators: Option<String>,
+    pub money_management: Option<String>,
+    pub lot_size: Option<f64>,
+    pub global_sl: Option<f64>,
+    pub global_pt: Option<f64>,
+    pub logic_blocks: Vec<String>,
 }
 
 /// Estrategia enriquecida con sus relaciones para la UI.

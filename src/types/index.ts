@@ -18,6 +18,16 @@ export interface Strategy {
   direction: Direction | null;
   instrument: string | null;
   broker: string | null;
+  instrument_name: string | null;
+  instrument_base: string | null;
+  engine: string | null;
+  entry_indicators: string | null;
+  exit_indicators: string | null;
+  money_management: string | null;
+  lot_size: number | null;
+  global_sl: number | null;
+  global_pt: number | null;
+  logic_blocks: string[];
   status: StrategyStatus;
   file_hash: string | null;
   file_size: number | null;
