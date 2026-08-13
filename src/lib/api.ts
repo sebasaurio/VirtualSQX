@@ -40,6 +40,8 @@ export const api = {
   removeSourceFolder: (folderId: number) =>
     call<void>("remove_source_folder", { folderId }),
 
+  removeUnorganized: () => call<number>("remove_unorganized_strategies"),
+
   libraryStats: () => call<LibraryStats>("library_stats"),
 
   listDuplicates: () => call<DuplicateGroup[]>("list_duplicates"),

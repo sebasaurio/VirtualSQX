@@ -986,8 +986,8 @@ mod tests {
 
         {
             let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("w1.xml"), "<a/>").unwrap();
-            std::fs::write(dir.path().join("w2.xml"), "<b/>").unwrap();
+            std::fs::write(dir.path().join("w1.sqx"), "<a/>").unwrap();
+            std::fs::write(dir.path().join("w2.sqx"), "<b/>").unwrap();
 
             let fs_port = WindowsFileSystem;
             let hasher = Sha256Hasher;

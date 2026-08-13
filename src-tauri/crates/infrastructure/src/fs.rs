@@ -6,9 +6,9 @@ use sqx_application::ports::{FileSystemPort, ScanFileMeta};
 use sqx_shared::{Error, Result};
 use walkdir::WalkDir;
 
-/// Extensiones reconocidas de archivos de estrategia SQX.
-/// Parser aún en stub: se ajustará con una muestra real de StrategyQuant X.
-pub const STRATEGY_EXTENSIONS: &[&str] = &["xml", "sqx"];
+/// Única extensión reconocida de estrategia SQX: `.sqx`.
+/// Cualquier otro archivo (XML, etc.) se ignora durante el scan.
+pub const STRATEGY_EXTENSIONS: &[&str] = &["sqx"];
 
 pub struct WindowsFileSystem;
 
@@ -76,13 +76,15 @@ mod tests {
         fs::write(dir.path().join("a.xml"), "x").unwrap();
         fs::create_dir_all(dir.path().join("sub")).unwrap();
         fs::write(dir.path().join("sub").join("b.sqx"), "y").unwrap();
-        fs::write(dir.path().join("sub").join("readme.txt"), "z").unwrap();
+        fs::write(dir.path().join("readme.txt"), "z").unwrap();
 
         let fs_port = WindowsFileSystem;
+        // Solo se recogen los `.sqx` (los `.xml`/`.txt` se ignoran).
         let flat = fs_port.walk_strategy_files(dir.path(), false).unwrap();
-        assert_eq!(flat.len(), 1);
+        assert_eq!(flat.len(), 0);
 
         let nested = fs_port.walk_strategy_files(dir.path(), true).unwrap();
-        assert_eq!(nested.len(), 2);
+        assert_eq!(nested.len(), 1);
+        assert!(nested[0].ends_with("b.sqx"));
     }
 }

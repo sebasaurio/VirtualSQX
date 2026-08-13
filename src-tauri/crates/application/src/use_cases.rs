@@ -460,9 +460,45 @@ pub fn list_tag_strategies<R: StrategyRepository>(
     repo.list_by_tag(tag_id, status, search)
 }
 
-/// Elimina el registro de una carpeta fuente (las estrategias indexadas se conservan).
-pub fn remove_source_folder<R: SourceFolderRepository>(repo: &mut R, id: i64) -> Result<()> {
-    repo.delete(id)
+/// Borra los registros de estrategias cuyo `file_path` está dentro de `prefix`
+/// (registros de la biblioteca; los archivos `.sqx` físicos jamás se tocan).
+/// Devuelve cuántas se borraron.
+pub fn remove_strategies_by_path_prefix<R: StrategyRepository>(
+    repo: &mut R,
+    prefix: &str,
+) -> Result<usize> {
+    let prefix = prefix
+        .trim_end_matches('\\')
+        .trim_end_matches('/')
+        .to_lowercase();
+    let strategies = repo.list(None, None)?;
+    let mut removed = 0;
+    for s in strategies {
+        let path = s
+            .file_path
+            .trim_end_matches('\\')
+            .trim_end_matches('/')
+            .to_lowercase();
+        if path == prefix
+            || path.starts_with(&format!("{prefix}\\"))
+            || path.starts_with(&format!("{prefix}/"))
+        {
+            repo.remove(s.id)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Elimina todos los registros de estrategias con estado `UNORGANIZED`.
+/// Devuelve cuántas se borraron. No toca los archivos físicos.
+pub fn remove_unorganized_strategies<R: StrategyRepository>(repo: &mut R) -> Result<usize> {
+    let items = repo.list(Some(StrategyStatus::Unorganized), None)?;
+    let ids: Vec<i64> = items.iter().map(|s| s.id).collect();
+    for id in &ids {
+        repo.remove(*id)?;
+    }
+    Ok(ids.len())
 }
 
 /// Estadísticas de la biblioteca (totales y por estado).
@@ -999,16 +1035,77 @@ mod tests {
     }
 
     #[test]
-    fn remove_source_folder_deletes_record() {
-        let mut repo = MemSourceRepo::new();
+    fn remove_source_folder_deletes_record_and_its_strategies() {
+        let mut source_repo = MemSourceRepo::new();
+        let mut strategy_repo = MemStrategyRepo::new();
         let existing = std::env::temp_dir().to_string_lossy().into_owned();
-        let folder = add_source_folder(&mut repo, &existing, false).unwrap();
-        assert_eq!(repo.list().unwrap().len(), 1);
+        let folder = add_source_folder(&mut source_repo, &existing, false).unwrap();
+        assert_eq!(source_repo.list().unwrap().len(), 1);
 
-        remove_source_folder(&mut repo, folder.id).unwrap();
-        assert!(repo.list().unwrap().is_empty());
+        let mk = |name: &str| Strategy {
+            id: 0,
+            file_path: format!("{existing}\\{name}.sqx"),
+            file_name: format!("{name}.sqx"),
+            display_name: name.to_string(),
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+            notes: String::new(),
+        };
+        StrategyRepository::insert(&mut strategy_repo, &mk("inside")).unwrap();
+        let mut other = mk("other");
+        other.file_path = "C:\\OutsideTemp\\other.sqx".to_string();
+        StrategyRepository::insert(&mut strategy_repo, &other).unwrap();
+
+        let removed = remove_strategies_by_path_prefix(&mut strategy_repo, &existing).unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(strategy_repo.items.len(), 1);
+        assert_eq!(strategy_repo.items[0].display_name, "other");
+        // Borrar con prefijo vacío o inexistente no falla.
+        assert_eq!(
+            remove_strategies_by_path_prefix(&mut strategy_repo, "").unwrap(),
+            0
+        );
+
+        source_repo.delete(folder.id).unwrap();
+        assert!(source_repo.list().unwrap().is_empty());
         // Borrar de nuevo no falla.
-        remove_source_folder(&mut repo, folder.id).unwrap();
+        source_repo.delete(folder.id).unwrap();
+    }
+
+    #[test]
+    fn remove_unorganized_strategies_deletes_only_those() {
+        let mut repo = MemStrategyRepo::new();
+        let mk = |name: &str, status: StrategyStatus| Strategy {
+            id: 0,
+            file_path: format!("C:\\SQX\\{name}"),
+            file_name: name.to_string(),
+            display_name: name.to_string(),
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            status,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+            notes: String::new(),
+        };
+        StrategyRepository::insert(&mut repo, &mk("a", StrategyStatus::Unorganized)).unwrap();
+        StrategyRepository::insert(&mut repo, &mk("b", StrategyStatus::Unorganized)).unwrap();
+        StrategyRepository::insert(&mut repo, &mk("c", StrategyStatus::Validated)).unwrap();
+
+        let removed = remove_unorganized_strategies(&mut repo).unwrap();
+        assert_eq!(removed, 2);
+        assert_eq!(repo.items.len(), 1);
+        assert_eq!(repo.items[0].display_name, "c");
     }
 
     #[test]

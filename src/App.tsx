@@ -3,7 +3,7 @@ import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { Download, LayoutGrid, Rows3, Settings } from "lucide-react";
+import { Download, LayoutGrid, Rows3, Settings, Trash2 } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
@@ -316,6 +316,14 @@ export default function App() {
     onSuccess: invalidateAll,
   });
 
+  const deleteUnorganizedMutation = useMutation({
+    mutationFn: () => api.removeUnorganized(),
+    onSuccess: invalidateAll,
+  });
+
+  const unorganizedCount =
+    statsQuery.data?.by_status.find((c) => c.status === "UNORGANIZED")?.count ?? 0;
+
   const handleDragStart = (event: DragStartEvent) => {
     const strategy = event.active.data.current?.strategy as Strategy | undefined;
     setActiveDrag(strategy ?? null);
@@ -484,7 +492,12 @@ export default function App() {
             onScan={scanMutation.mutate}
             onScanAll={() => scanAllMutation.mutate()}
             onDeleteSourceFolder={(folderId) => {
-              if (window.confirm("¿Quitar esta carpeta fuente? No se borra ningún archivo.")) {
+              if (
+                window.confirm(
+                  "¿Quitar esta carpeta fuente? Se borrarán de la biblioteca sus estrategias. " +
+                    "No se borra ningún archivo .sqx de tu disco.",
+                )
+              ) {
                 deleteSourceFolderMutation.mutate(folderId);
               }
             }}
@@ -527,6 +540,25 @@ export default function App() {
                     }`}
                   >
                     {selectMode ? "Salir de selección" : "Seleccionar"}
+                  </button>
+                )}
+                {folderId === null && !duplicates && !recent && !orphans && unorganizedCount > 0 && (
+                  <button
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `¿Borrar de la biblioteca las ${unorganizedCount} estrategias no organizadas? ` +
+                            "No se borra ningún archivo .sqx de tu disco.",
+                        )
+                      ) {
+                        deleteUnorganizedMutation.mutate();
+                      }
+                    }}
+                    className="flex items-center gap-1 rounded-md border border-red-400/40 px-2 py-1 text-xs text-red-400/90 transition hover:bg-red-400/10"
+                    title="Borrar todas las estrategias no organizadas de la biblioteca"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Borrar no organizadas ({unorganizedCount})
                   </button>
                 )}
                 {!duplicates && (

@@ -132,12 +132,29 @@ fn scan_all_source_folders(state: State<'_, AppState>) -> Result<ScanSummary> {
     Ok(total)
 }
 
-/// Elimina el registro de una carpeta fuente (las estrategias se conservan).
+/// Elimina el registro de una carpeta fuente y las estrategias indexadas de ella.
 #[tauri::command]
 fn remove_source_folder(state: State<'_, AppState>, folder_id: i64) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteSourceFolderRepository::new(store.conn());
-    use_cases::remove_source_folder(&mut repo, folder_id)
+    let prefix = {
+        let repo = SqliteSourceFolderRepository::new(store.conn());
+        repo.get(folder_id)?.map(|f| f.path).unwrap_or_default()
+    };
+    {
+        let mut strategy_repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::remove_strategies_by_path_prefix(&mut strategy_repo, &prefix)?;
+    }
+    let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
+    source_repo.delete(folder_id)
+}
+
+/// Borra de la biblioteca todos los registros con estado UNORGANIZED.
+/// Devuelve cuántas se borraron; no toca los archivos físicos.
+#[tauri::command]
+fn remove_unorganized_strategies(state: State<'_, AppState>) -> Result<usize> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::remove_unorganized_strategies(&mut repo)
 }
 
 /// Estadísticas de la biblioteca (totales y por estado).
@@ -709,6 +726,7 @@ pub fn run() {
             scan_source_folder,
             scan_all_source_folders,
             remove_source_folder,
+            remove_unorganized_strategies,
             library_stats,
             list_duplicates,
             export_backup,
