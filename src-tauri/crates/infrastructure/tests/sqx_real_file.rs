@@ -14,4 +14,6 @@ fn parses_real_sqx_sample() {
     assert_eq!(meta.symbol.as_deref(), Some("USATECHIDXUSD_exness"));
     assert_eq!(meta.timeframe.as_deref(), Some("H4"));
     assert_eq!(meta.direction, Some(Direction::Long));
+    assert_eq!(meta.instrument.as_deref(), Some("US100_NASDAQ_exness"));
+    assert_eq!(meta.broker.as_deref(), Some("Exness"));
 }

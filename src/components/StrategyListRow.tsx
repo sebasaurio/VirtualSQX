@@ -114,6 +114,12 @@ export function StrategyListRow({
       </div>
       <div className="min-w-0 truncate text-xs text-muted">
         {meta || <span className="text-muted/50">—</span>}
+        {strategy.instrument && (
+          <span className="text-muted/50"> · {strategy.instrument}</span>
+        )}
+        {strategy.broker && (
+          <span className="text-muted/50"> · {strategy.broker}</span>
+        )}
       </div>
       <div className="text-xs text-muted/70">{size ?? "—"}</div>
       <div className="flex items-center gap-1">

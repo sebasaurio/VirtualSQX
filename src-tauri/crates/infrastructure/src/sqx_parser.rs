@@ -2,7 +2,8 @@
 //!
 //! Formato real (verificado con muestra de StrategyQuant X):
 //! - Los archivos `.sqx` son archivos ZIP que contienen `settings.xml`
-//!   (resultados + símbolo/timeframe) y `strategy_Portfolio.xml`
+//!   (resultados + símbolo/timeframe), `lastSettings.xml` (definición de
+//!   símbolos/instrumentos y `<Brokers>`), y `strategy_Portfolio.xml`
 //!   (reglas de la estrategia, de donde se deduce la dirección).
 //! - Los `.xml` planos se aceptan como fallback (parseo directo del texto).
 
@@ -24,19 +25,22 @@ impl SqxParser for SqxParserImpl {
     }
 }
 
-/// Extrae el texto XML útil (settings + portfolio) de los bytes del archivo.
+/// Extrae el texto XML útil (settings + lastSettings + portfolio) de los bytes del archivo.
 /// Si es un ZIP, lee las entradas correspondientes; si no, lo trata como texto.
 fn read_strategy_text(bytes: &[u8]) -> String {
     if let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) {
         let mut settings = String::new();
+        let mut last_settings = String::new();
         let mut portfolio = String::new();
 
-        for entry_name in ["settings.xml", "strategy_Portfolio.xml"] {
+        for entry_name in ["settings.xml", "lastSettings.xml", "strategy_Portfolio.xml"] {
             if let Ok(mut entry) = zip.by_name(entry_name) {
                 let mut buf = String::new();
                 if entry.read_to_string(&mut buf).is_ok() {
                     if settings.is_empty() && entry_name.starts_with("settings") {
                         settings = buf;
+                    } else if last_settings.is_empty() && entry_name == "lastSettings.xml" {
+                        last_settings = buf;
                     } else if portfolio.is_empty() {
                         portfolio = buf;
                     }
@@ -47,7 +51,7 @@ fn read_strategy_text(bytes: &[u8]) -> String {
         if settings.is_empty() && portfolio.is_empty() {
             return String::from_utf8_lossy(bytes).to_string();
         }
-        format!("{settings}\n{portfolio}")
+        format!("{settings}\n{last_settings}\n{portfolio}")
     } else {
         String::from_utf8_lossy(bytes).to_string()
     }
@@ -58,6 +62,8 @@ fn parse_metadata(text: &str) -> StrategyMetadata {
         symbol: parse_symbol(text),
         timeframe: parse_timeframe(text),
         direction: parse_direction(text),
+        instrument: parse_instrument(text),
+        broker: parse_broker(text),
     }
 }
 
@@ -105,6 +111,53 @@ fn parse_timeframe(text: &str) -> Option<String> {
                 .map(|c| c[1].trim().to_string())
         })
         .filter(|s| !s.is_empty())
+}
+
+static RE_INSTRUMENT_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"instrumentName="([^"]+)""#).expect("valid regex"));
+static RE_INSTRUMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"instrument="([^"]+)""#).expect("valid regex"));
+static RE_SYMBOL_BROKER_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"broker="(\d+)""#).expect("valid regex"));
+static RE_BROKER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<Broker\s+id="(\d+)"[^>]*name="([^"]*)""#).expect("valid regex")
+});
+
+/// Instrumento subyacente: `instrumentName` del SymbolInfo (o `instrument`).
+fn parse_instrument(text: &str) -> Option<String> {
+    RE_INSTRUMENT_NAME
+        .captures(text)
+        .or_else(|| RE_INSTRUMENT.captures(text))
+        .map(|c| c[1].trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Broker: resuelve el `broker="N"` del símbolo contra `<Brokers>` del
+/// `lastSettings.xml` (`<Broker id="N" name="[Exness]" description="Exness">`).
+/// Si no hay id, usa el primer broker definido.
+fn parse_broker(text: &str) -> Option<String> {
+    let symbol_id = RE_SYMBOL_BROKER_ID
+        .captures(text)
+        .map(|c| c[1].to_string())
+        .unwrap_or_default();
+    let mut fallback: Option<String> = None;
+    for cap in RE_BROKER.captures_iter(text) {
+        let name = cap[2]
+            .trim()
+            .trim_matches('[')
+            .trim_matches(']')
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        if fallback.is_none() {
+            fallback = Some(name.clone());
+        }
+        if cap[1] == symbol_id {
+            return Some(name);
+        }
+    }
+    fallback
 }
 
 /// Deduce la dirección a partir de las órdenes de entrada encontradas.
@@ -188,12 +241,26 @@ mod tests {
 </StrategyFile>"#
         );
 
+        let last_settings = r#"<?xml version="1.0"?>
+<Workspace>
+  <Symbols>
+    <Symbol name="USATECHIDXUSD_exness" source="2" barType="1" precision="M1" timezone="Etc/UCT" dateFrom="1326931200000" dateTo="1786320000000" uSymbol="USATECHIDXUSD" uSymbolName="USA 100 Technical Index" removeWeekends="false" broker="12">
+      <InstrumentInfo instrument="US100_NASDAQ_exness" description="NASDAQ" tickSize="0.1" tickStep="0.01" minDistance="0.0" tickValueInMoney="0.0" dateFrom="0" dateTo="0" rows="0" totalDays="0" defaultSpread="36.0" defaultSlippage="0.0" decimals="2" commissions="" pointValue="1.0" dataType="6" recognizedFromOrders="false" exchange="" country="" sector="" orderSizeMultiplier="1.0" orderSizeStep="0.0" broker="12" />
+    </Symbol>
+  </Symbols>
+  <Brokers>
+    <Broker id="12" name="[Exness]" description="Exness" timezone="Etc/UCT" postfix="_exness" mtUse="true" spUse="true" />
+  </Brokers>
+</Workspace>"#;
+
         let mut buf = Vec::new();
         {
             let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
             let opts = SimpleFileOptions::default();
             writer.start_file("settings.xml", opts).expect("start");
             writer.write_all(settings.as_bytes()).expect("write");
+            writer.start_file("lastSettings.xml", opts).expect("start");
+            writer.write_all(last_settings.as_bytes()).expect("write");
             writer
                 .start_file("strategy_Portfolio.xml", opts)
                 .expect("start");
@@ -209,6 +276,8 @@ mod tests {
         let meta = SqxParserImpl.parse(&bytes).expect("parse");
         assert_eq!(meta.symbol.as_deref(), Some("USATECHIDXUSD_exness"));
         assert_eq!(meta.timeframe.as_deref(), Some("H4"));
+        assert_eq!(meta.instrument.as_deref(), Some("US100_NASDAQ_exness"));
+        assert_eq!(meta.broker.as_deref(), Some("Exness"));
     }
 
     #[test]

@@ -22,6 +22,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/001_init.sql")),
     ("002_notes", include_str!("../migrations/002_notes.sql")),
     ("003_history", include_str!("../migrations/003_history.sql")),
+    (
+        "004_instrument_broker",
+        include_str!("../migrations/004_instrument_broker.sql"),
+    ),
 ];
 
 /// Ruta de datos de la aplicación: `%APPDATA%/SQXOrganizer`.
@@ -114,6 +118,8 @@ fn row_to_strategy(row: &rusqlite::Row<'_>) -> rusqlite::Result<Strategy> {
         symbol: row.get(4)?,
         timeframe: row.get(5)?,
         direction: direction_raw.and_then(|d| parse_direction(&d)),
+        instrument: row.get(14)?,
+        broker: row.get(15)?,
         status: parse_status(&status_raw),
         file_hash: row.get::<_, Option<String>>(8)?.map(FileHash::new),
         file_size: row.get(9)?,
@@ -172,15 +178,15 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     fn by_path(&self, file_path: &str) -> Result<Option<Strategy>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes FROM strategies WHERE file_path = ?1")?;
+            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker FROM strategies WHERE file_path = ?1")?;
         let mut rows = stmt.query_map([file_path], row_to_strategy)?;
         Ok(rows.next().transpose()?)
     }
 
     fn insert(&mut self, strategy: &Strategy) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, instrument, broker, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -188,6 +194,8 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.symbol,
                 strategy.timeframe,
                 strategy.direction.map(direction_str),
+                strategy.instrument,
+                strategy.broker,
                 strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
@@ -202,7 +210,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn update(&mut self, strategy: &Strategy) -> Result<()> {
         self.conn.execute(
-            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, status=?7, file_hash=?8, file_size=?9, created_at=?10, updated_at=?11, last_seen_at=?12, notes=?14 WHERE id=?13",
+            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, instrument=?7, broker=?8, status=?9, file_hash=?10, file_size=?11, created_at=?12, updated_at=?13, last_seen_at=?14, notes=?16 WHERE id=?15",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -210,6 +218,8 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.symbol,
                 strategy.timeframe,
                 strategy.direction.map(direction_str),
+                strategy.instrument,
+                strategy.broker,
                 strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
@@ -225,7 +235,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list(&self, status: Option<StrategyStatus>, search: Option<&str>) -> Result<Vec<Strategy>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes FROM strategies WHERE 1=1",
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker FROM strategies WHERE 1=1",
         );
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -257,7 +267,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -375,7 +385,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -412,7 +422,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st2 JOIN tags t ON t.id = st2.tag_id WHERE st2.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -468,7 +478,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -514,7 +524,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
@@ -554,13 +564,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
-    let tags_raw: Option<String> = row.get(15)?;
+    let tags_raw: Option<String> = row.get(17)?;
     let tags = tags_raw
         .map(|s| s.split('\u{1}').map(|t| t.to_string()).collect())
         .unwrap_or_default();
     Ok(StrategyListItem {
         strategy: row_to_strategy(row)?,
-        folder_id: row.get(14)?,
+        folder_id: row.get(16)?,
         tags,
     })
 }
@@ -1100,6 +1110,8 @@ mod tests {
             symbol: Some("X".to_string()),
             timeframe: Some("H1".to_string()),
             direction: Some(Direction::Long),
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1184,6 +1196,8 @@ mod tests {
             symbol: Some("X".to_string()),
             timeframe: Some("H1".to_string()),
             direction: Some(Direction::Long),
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1244,6 +1258,8 @@ mod tests {
             symbol: Some("X".to_string()),
             timeframe: Some("H1".to_string()),
             direction: Some(Direction::Long),
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1290,6 +1306,8 @@ mod tests {
                 symbol: Some("X".to_string()),
                 timeframe: Some("H1".to_string()),
                 direction: Some(Direction::Long),
+                instrument: None,
+                broker: None,
                 status: StrategyStatus::Unorganized,
                 file_hash: None,
                 file_size: None,
@@ -1424,6 +1442,8 @@ mod tests {
             symbol: Some("X".to_string()),
             timeframe: Some("H1".to_string()),
             direction: Some(Direction::Long),
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,

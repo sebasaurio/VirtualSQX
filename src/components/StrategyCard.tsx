@@ -83,6 +83,10 @@ export function StrategyCard({
     .filter(Boolean)
     .join(" · ");
 
+  const instBroker = [strategy.instrument, strategy.broker && `Broker: ${strategy.broker}`]
+    .filter(Boolean)
+    .join(" · ");
+
   const size = formatSize(strategy.file_size);
   const [menuOpen, setMenuOpen] = useState(false);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
@@ -146,6 +150,9 @@ export function StrategyCard({
           {strategy.display_name}
         </div>
         {meta && <div className="mt-0.5 truncate text-xs text-muted">{meta}</div>}
+        {instBroker && (
+          <div className="mt-0.5 truncate text-xs text-muted/70">{instBroker}</div>
+        )}
 
         {(tags.length > 0 || onAddTag) && (
           <div className="mt-1 flex flex-wrap items-center gap-1">

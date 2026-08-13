@@ -213,6 +213,8 @@ export default function App() {
       simbolo: item.strategy.symbol ?? "",
       timeframe: item.strategy.timeframe ?? "",
       direccion: item.strategy.direction ?? "",
+      instrumento: item.strategy.instrument ?? "",
+      broker: item.strategy.broker ?? "",
       estado: STATUS_META[item.strategy.status]?.label ?? item.strategy.status,
       carpeta:
         item.folder_id == null
@@ -223,7 +225,19 @@ export default function App() {
       archivo: item.strategy.file_path,
     }));
     const escape = (v: string) => `"${v.split('"').join('""')}"`;
-    const header = ["nombre", "simbolo", "timeframe", "direccion", "estado", "carpeta", "tags", "notas", "archivo"];
+    const header = [
+      "nombre",
+      "simbolo",
+      "timeframe",
+      "direccion",
+      "instrumento",
+      "broker",
+      "estado",
+      "carpeta",
+      "tags",
+      "notas",
+      "archivo",
+    ];
     const lines = [header.join(","), ...rows.map((r) => header.map((h) => escape(r[h as keyof typeof r])).join(","))];
     await api.saveCsv(`${folderName.replace(/[^\w-]+/g, "_")}-estrategias.csv`, lines.join("\r\n"));
   };

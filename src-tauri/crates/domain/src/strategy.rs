@@ -74,6 +74,10 @@ pub struct Strategy {
     pub symbol: Option<String>,
     pub timeframe: Option<String>,
     pub direction: Option<Direction>,
+    /// Instrumento subyacente (p.ej. "US100_NASDAQ_exness").
+    pub instrument: Option<String>,
+    /// Broker/data feed (resuelto desde `<Brokers>` del `.sqx`).
+    pub broker: Option<String>,
     pub status: StrategyStatus,
     pub file_hash: Option<FileHash>,
     pub file_size: Option<u64>,
@@ -91,6 +95,8 @@ pub struct StrategyMetadata {
     pub symbol: Option<String>,
     pub timeframe: Option<String>,
     pub direction: Option<Direction>,
+    pub instrument: Option<String>,
+    pub broker: Option<String>,
 }
 
 /// Estrategia enriquecida con sus relaciones para la UI.

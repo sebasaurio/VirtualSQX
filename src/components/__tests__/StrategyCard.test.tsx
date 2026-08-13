@@ -19,6 +19,8 @@ const base: Strategy = {
   symbol: "XAUUSD",
   timeframe: "H4",
   direction: "LONG",
+  instrument: "US100_NASDAQ_exness",
+  broker: "Exness",
   status: "UNORGANIZED",
   file_hash: "deadbeef",
   file_size: 2048,

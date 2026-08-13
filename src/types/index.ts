@@ -16,6 +16,8 @@ export interface Strategy {
   symbol: string | null;
   timeframe: string | null;
   direction: Direction | null;
+  instrument: string | null;
+  broker: string | null;
   status: StrategyStatus;
   file_hash: string | null;
   file_size: number | null;

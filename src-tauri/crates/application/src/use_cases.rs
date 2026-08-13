@@ -110,6 +110,8 @@ pub fn scan_source_folder<
                 existing.file_size = Some(meta.size);
                 existing.updated_at = now;
                 existing.last_seen_at = now;
+                existing.instrument = parsed.instrument.clone();
+                existing.broker = parsed.broker.clone();
                 repo.update(&existing)?;
                 summary.updated += 1;
             }
@@ -122,6 +124,8 @@ pub fn scan_source_folder<
                     symbol: parsed.symbol,
                     timeframe: parsed.timeframe,
                     direction: parsed.direction,
+                    instrument: parsed.instrument,
+                    broker: parsed.broker,
                     status: StrategyStatus::Unorganized,
                     file_hash: Some(FileHash::new(hash)),
                     file_size: Some(meta.size),
@@ -1106,6 +1110,8 @@ mod tests {
             symbol: None,
             timeframe: None,
             direction: None,
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1146,6 +1152,8 @@ mod tests {
             symbol: None,
             timeframe: None,
             direction: None,
+            instrument: None,
+            broker: None,
             status,
             file_hash: None,
             file_size: None,
@@ -1194,6 +1202,8 @@ mod tests {
             symbol: None,
             timeframe: None,
             direction: None,
+            instrument: None,
+            broker: None,
             status,
             file_hash: None,
             file_size: None,
@@ -1235,6 +1245,8 @@ mod tests {
             symbol: None,
             timeframe: None,
             direction: None,
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1272,6 +1284,8 @@ mod tests {
             symbol: None,
             timeframe: None,
             direction: None,
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: hash,
             file_size: None,
@@ -1318,6 +1332,8 @@ mod tests {
             symbol: None,
             timeframe: None,
             direction: None,
+            instrument: None,
+            broker: None,
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1369,6 +1385,8 @@ mod tests {
                 symbol: None,
                 timeframe: None,
                 direction: None,
+                instrument: None,
+                broker: None,
                 status: StrategyStatus::Unorganized,
                 file_hash: None,
                 file_size: None,

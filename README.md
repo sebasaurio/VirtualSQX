@@ -29,7 +29,8 @@ La aplicación organiza la información; Windows conserva los archivos.
 MVP en construcción (V0.4). Funcionalidad actual:
 
 - Añadir carpeta fuente (dónde SQX genera las estrategias) y escanearla, con hash SHA-256 y sin duplicar registros; **escanear todas** de una vez; quitar carpetas fuente sin borrar archivos.
-- Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe y dirección (Long/Short/Both).
+- Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `lastSettings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe, dirección (Long/Short/Both), **instrumento** y **broker** (resuelto desde `<Brokers>` del `.sqx`).
+- **Historial por estrategia**: registro de tags añadidos/quitados, movimientos de carpeta y colección, cambios de estado, notas y aperturas, con botón de historial en cada tarjeta.
 - **Carpetas virtuales** jerárquicas + **drag & drop** de estrategias entre carpetas (los archivos físicos jamás se mueven), y **reordenar** carpetas/colecciones con flechas.
 - **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.
 - **Tags** por estrategia (creación automática, filtrado por tag, gestión en el sidebar).
@@ -38,7 +39,7 @@ MVP en construcción (V0.4). Funcionalidad actual:
 - **Operaciones en lote**: seleccionar varias estrategias y cambiar estado, mover a carpeta o añadir a colección de una vez.
 - **Notas por estrategia**: anotar observaciones directamente en cada tarjeta.
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.
-- **Exportar a CSV** la vista actual (con carpeta, tags, notas y estado).
+- **Exportar a CSV** la vista actual (con carpeta, tags, notas, estado, instrumento y broker).
 - **Vigilancia automática**: se re-escanea la carpeta afectada al detectar cambios en los archivos `.sqx` (con debounce), y la biblioteca se refresca sola.
 - **Detección de duplicados**: vista que agrupa estrategias con el mismo contenido (mismo hash SHA-256) y **archiva en bloque** las copias sobrantes.
 - Vista **Unorganized**, **Recientes** (las 20 últimas abiertas) y **Huérfanos** (registros cuyo archivo ya no existe, con opción de quitar de la biblioteca) + búsqueda por nombre, símbolo o timeframe, **ordenación** por varios campos y **vista compacta en columnas** (toggle en el header).
