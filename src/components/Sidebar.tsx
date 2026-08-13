@@ -3,6 +3,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  Copy,
   Eye,
   EyeOff,
   Folder as FolderIcon,
@@ -318,6 +319,9 @@ interface SidebarProps {
   onSelectFolder: (id: number | null) => void;
   onSelectCollection: (id: number | null) => void;
   onSelectTag: (id: number | null) => void;
+  duplicates: boolean;
+  onSelectDuplicates: () => void;
+  duplicatesCount: number;
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
@@ -353,6 +357,9 @@ export function Sidebar({
   onSelectFolder,
   onSelectCollection,
   onSelectTag,
+  duplicates,
+  onSelectDuplicates,
+  duplicatesCount,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -462,6 +469,24 @@ export function Sidebar({
           >
             <Plus className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* Duplicados: vista de estrategias con el mismo contenido */}
+        <div
+          onClick={onSelectDuplicates}
+          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
+            duplicates
+              ? "bg-surface-2 font-medium text-accent"
+              : "text-foreground/80 hover:bg-surface-2"
+          }`}
+        >
+          <Copy className={`h-4 w-4 ${duplicates ? "text-accent" : "text-muted"}`} />
+          <span className="min-w-0 flex-1 truncate">Duplicados</span>
+          {duplicatesCount > 0 && (
+            <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+              {duplicatesCount}
+            </span>
+          )}
         </div>
 
         {creating && (

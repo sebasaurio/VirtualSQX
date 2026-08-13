@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   Collection,
+  DuplicateGroup,
   LibraryStats,
   ScanSummary,
   SourceFolder,
@@ -37,6 +38,8 @@ export const api = {
     call<void>("remove_source_folder", { folderId }),
 
   libraryStats: () => call<LibraryStats>("library_stats"),
+
+  listDuplicates: () => call<DuplicateGroup[]>("list_duplicates"),
 
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),

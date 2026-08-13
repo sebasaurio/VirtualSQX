@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use sqx_application::ports::{
-    FolderWatcherPort, LibraryStats, SourceFolderRepository, StrategyListItem,
+    DuplicateGroup, FolderWatcherPort, LibraryStats, SourceFolderRepository, StrategyListItem,
 };
 use sqx_application::use_cases::{self, ScanSummary};
 use sqx_domain::collections::Collection;
@@ -133,6 +133,14 @@ fn library_stats(state: State<'_, AppState>) -> Result<LibraryStats> {
     let mut store = state.store.lock().unwrap();
     let repo = SqliteStrategyRepository::new(store.conn());
     use_cases::library_stats(&repo)
+}
+
+/// Estrategias con el mismo hash (posibles duplicados entre carpetas).
+#[tauri::command]
+fn list_duplicates(state: State<'_, AppState>) -> Result<Vec<DuplicateGroup>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::list_duplicates(&repo)
 }
 
 /// Exporta un backup de la base de datos al destino indicado.
@@ -479,6 +487,7 @@ pub fn run() {
             scan_all_source_folders,
             remove_source_folder,
             library_stats,
+            list_duplicates,
             export_backup,
             start_watching,
             stop_watching,

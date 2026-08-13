@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionRepository, LibraryStats, SourceFolderRepository, StatusCount, StrategyListItem,
-    StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionRepository, DuplicateGroup, LibraryStats, SourceFolderRepository, StatusCount,
+    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -403,6 +403,44 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
             by_status.push(StatusCount { status, count });
         }
         Ok(LibraryStats { total, by_status })
+    }
+
+    fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
+             FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             WHERE s.file_hash IS NOT NULL \
+               AND s.file_hash IN (SELECT file_hash FROM strategies WHERE file_hash IS NOT NULL GROUP BY file_hash HAVING COUNT(*) > 1) \
+             ORDER BY s.file_hash, s.last_seen_at DESC",
+        )?;
+        let rows = stmt.query_map([], row_to_strategy_item)?;
+        let items: Vec<StrategyListItem> = rows.collect::<rusqlite::Result<_>>()?;
+
+        let mut groups: Vec<DuplicateGroup> = Vec::new();
+        for item in items {
+            let hash = item
+                .strategy
+                .file_hash
+                .as_ref()
+                .map(|h| h.as_str().to_string())
+                .unwrap_or_default();
+            match groups.last_mut() {
+                Some(g) if g.hash == hash => {
+                    g.count += 1;
+                    g.strategies.push(item);
+                }
+                _ => {
+                    groups.push(DuplicateGroup {
+                        hash,
+                        count: 1,
+                        strategies: vec![item],
+                    });
+                }
+            }
+        }
+        Ok(groups)
     }
 }
 

@@ -7,6 +7,7 @@ import { Settings } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
+import { DuplicatesView } from "./components/DuplicatesView";
 import { SearchBar } from "./components/SearchBar";
 import { Sidebar } from "./components/Sidebar";
 import { StatusFilter } from "./components/StatusFilter";
@@ -28,10 +29,12 @@ export default function App() {
   const collectionId = useUiStore((s) => s.collectionId);
   const tagId = useUiStore((s) => s.tagId);
   const status = useUiStore((s) => s.status);
+  const duplicates = useUiStore((s) => s.duplicates);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
   const setTagId = useUiStore((s) => s.setTagId);
   const setStatus = useUiStore((s) => s.setStatus);
+  const setDuplicates = useUiStore((s) => s.setDuplicates);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [scanningAll, setScanningAll] = useState(false);
@@ -65,9 +68,15 @@ export default function App() {
     queryFn: api.libraryStats,
   });
 
+  const duplicatesQuery = useQuery({
+    queryKey: ["duplicates"],
+    queryFn: api.listDuplicates,
+  });
+
   const strategiesQuery = useQuery({
-    queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch, status],
+    queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch, status, duplicates],
     queryFn: () => {
+      if (duplicates) return [];
       if (tagId != null) return api.listTagStrategies(tagId, { status, search: debouncedSearch });
       if (collectionId != null)
         return api.listCollectionStrategies(collectionId, { status, search: debouncedSearch });
@@ -82,6 +91,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["collections"] });
     queryClient.invalidateQueries({ queryKey: ["tags"] });
     queryClient.invalidateQueries({ queryKey: ["library_stats"] });
+    queryClient.invalidateQueries({ queryKey: ["duplicates"] });
   };
 
   useEffect(() => {
@@ -218,6 +228,7 @@ export default function App() {
   const collections: Collection[] = collectionsQuery.data ?? [];
   const tags: Tag[] = tagsQuery.data ?? [];
   const folderName = useMemo(() => {
+    if (duplicates) return "Duplicados";
     if (tagId != null) {
       return `#${tags.find((t) => t.id === tagId)?.name ?? "tag"}`;
     }
@@ -226,9 +237,11 @@ export default function App() {
     }
     if (folderId === null) return "Unorganized";
     return folders.find((f) => f.id === folderId)?.name ?? "Carpeta";
-  }, [folders, collections, tags, folderId, collectionId, tagId]);
+  }, [folders, collections, tags, folderId, collectionId, tagId, duplicates]);
 
   const items: StrategyListItem[] = strategiesQuery.data ?? [];
+  const duplicateGroups = duplicatesQuery.data ?? [];
+  const duplicatesCount = duplicateGroups.reduce((acc, g) => acc + g.count, 0);
 
   return (
     <DndContext
@@ -259,6 +272,9 @@ export default function App() {
             onSelectFolder={setFolderId}
             onSelectCollection={setCollectionId}
             onSelectTag={setTagId}
+            duplicates={duplicates}
+            onSelectDuplicates={() => setDuplicates(true)}
+            duplicatesCount={duplicatesCount}
             onCreateFolder={(name, parentId) =>
               api.createVirtualFolder(name, parentId).then(() => invalidateAll())
             }
@@ -318,35 +334,51 @@ export default function App() {
                 )}
               </h2>
               <span className="text-xs text-muted">
-                {strategiesQuery.data?.length ?? "…"} estrategias
+                {duplicates ? `${duplicatesCount} estrategias` : `${strategiesQuery.data?.length ?? "…"} estrategias`}
               </span>
             </header>
-            <div className="mb-3">
-              <StatusFilter
-                selected={status}
-                onChange={setStatus}
-                counts={statsQuery.data}
+            {!duplicates && (
+              <div className="mb-3">
+                <StatusFilter
+                  selected={status}
+                  onChange={setStatus}
+                  counts={statsQuery.data}
+                />
+              </div>
+            )}
+            {duplicates ? (
+              <DuplicatesView
+                groups={duplicateGroups}
+                tags={tags}
+                onSetStatus={(strategyId, status) =>
+                  statusMutation.mutate({ strategyId, status })
+                }
+                onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
+                onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
+                onOpenFile={(filePath) => api.openStrategyFile(filePath)}
+                onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
               />
-            </div>
-            <StrategyList
-              items={items}
-              tags={tags}
-              isLoading={strategiesQuery.isLoading}
-              search={debouncedSearch}
-              onSetStatus={(strategyId, status) =>
-                statusMutation.mutate({ strategyId, status })
-              }
-              onRemoveFromCollection={
-                collectionId != null
-                  ? (strategyId) =>
-                      removeFromCollectionMutation.mutate({ collectionId, strategyId })
-                  : undefined
-              }
-              onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
-              onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
-              onOpenFile={(filePath) => api.openStrategyFile(filePath)}
-              onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
-            />
+            ) : (
+              <StrategyList
+                items={items}
+                tags={tags}
+                isLoading={strategiesQuery.isLoading}
+                search={debouncedSearch}
+                onSetStatus={(strategyId, status) =>
+                  statusMutation.mutate({ strategyId, status })
+                }
+                onRemoveFromCollection={
+                  collectionId != null
+                    ? (strategyId) =>
+                        removeFromCollectionMutation.mutate({ collectionId, strategyId })
+                    : undefined
+                }
+                onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
+                onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
+                onOpenFile={(filePath) => api.openStrategyFile(filePath)}
+                onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+              />
+            )}
           </main>
         </div>
       </div>

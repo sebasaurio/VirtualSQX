@@ -395,6 +395,13 @@ pub fn library_stats<R: StrategyRepository>(repo: &R) -> Result<LibraryStats> {
     repo.stats()
 }
 
+/// Estrategias con el mismo hash (posibles duplicados entre carpetas).
+pub fn list_duplicates<R: StrategyRepository>(
+    repo: &R,
+) -> Result<Vec<crate::ports::DuplicateGroup>> {
+    repo.list_duplicates()
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -583,6 +590,30 @@ mod tests {
                     })
                     .collect(),
             })
+        }
+        fn list_duplicates(&self) -> Result<Vec<crate::ports::DuplicateGroup>> {
+            let mut by_hash: HashMap<String, Vec<StrategyListItem>> = HashMap::new();
+            for s in &self.items {
+                if let Some(hash) = &s.file_hash {
+                    by_hash
+                        .entry(hash.as_str().to_string())
+                        .or_default()
+                        .push(StrategyListItem {
+                            strategy: s.clone(),
+                            folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                            tags: self.tags_of(&s.id),
+                        });
+                }
+            }
+            Ok(by_hash
+                .into_iter()
+                .filter(|(_, items)| items.len() > 1)
+                .map(|(hash, strategies)| crate::ports::DuplicateGroup {
+                    hash,
+                    count: strategies.len() as i64,
+                    strategies,
+                })
+                .collect())
         }
     }
 
@@ -862,6 +893,49 @@ mod tests {
         assert_eq!(archived.count, 0);
         // Un registro por cada estado definido.
         assert_eq!(stats.by_status.len(), StrategyStatus::ALL.len());
+    }
+
+    #[test]
+    fn list_duplicates_groups_by_hash() {
+        let mut repo = MemStrategyRepo::new();
+        let mk = |name: &str, hash: Option<sqx_domain::strategy::FileHash>| Strategy {
+            id: 0,
+            file_path: format!("C:\\SQX\\{name}"),
+            file_name: name.to_string(),
+            display_name: name.to_string(),
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            status: StrategyStatus::Unorganized,
+            file_hash: hash,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+        };
+        let a = StrategyRepository::insert(
+            &mut repo,
+            &mk("a.sqx", Some(sqx_domain::strategy::FileHash::new("h1"))),
+        )
+        .unwrap();
+        StrategyRepository::insert(
+            &mut repo,
+            &mk("b.sqx", Some(sqx_domain::strategy::FileHash::new("h1"))),
+        )
+        .unwrap();
+        let c = StrategyRepository::insert(
+            &mut repo,
+            &mk("c.sqx", Some(sqx_domain::strategy::FileHash::new("h2"))),
+        )
+        .unwrap();
+        StrategyRepository::insert(&mut repo, &mk("d.sqx", None)).unwrap();
+
+        let groups = list_duplicates(&repo).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].hash, "h1");
+        assert_eq!(groups[0].count, 2);
+        assert!(groups[0].strategies.iter().any(|i| i.strategy.id == a));
+        assert!(groups[0].strategies.iter().all(|i| i.strategy.id != c));
     }
 
     #[test]

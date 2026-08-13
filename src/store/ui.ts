@@ -11,11 +11,14 @@ interface UiState {
   tagId: number | null;
   /** Filtro de estado; `null` = todos. */
   status: StrategyStatus | null;
+  /** Vista de duplicados activa. Excluye carpeta/colección/tag. */
+  duplicates: boolean;
   setSearch: (value: string) => void;
   setFolderId: (value: number | null) => void;
   setCollectionId: (value: number | null) => void;
   setTagId: (value: number | null) => void;
   setStatus: (value: StrategyStatus | null) => void;
+  setDuplicates: (value: boolean) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -24,9 +27,12 @@ export const useUiStore = create<UiState>((set) => ({
   collectionId: null,
   tagId: null,
   status: null,
+  duplicates: false,
   setSearch: (search) => set({ search }),
-  setFolderId: (folderId) => set({ folderId, collectionId: null, tagId: null }),
-  setCollectionId: (collectionId) => set({ collectionId, folderId: null, tagId: null }),
-  setTagId: (tagId) => set({ tagId, folderId: null, collectionId: null }),
+  setFolderId: (folderId) => set({ folderId, collectionId: null, tagId: null, duplicates: false }),
+  setCollectionId: (collectionId) => set({ collectionId, folderId: null, tagId: null, duplicates: false }),
+  setTagId: (tagId) => set({ tagId, folderId: null, collectionId: null, duplicates: false }),
   setStatus: (status) => set({ status }),
+  setDuplicates: (duplicates) =>
+    set({ duplicates, folderId: null, collectionId: null, tagId: null }),
 }));

@@ -70,6 +70,12 @@ export interface LibraryStats {
   by_status: StatusCount[];
 }
 
+export interface DuplicateGroup {
+  hash: string;
+  count: number;
+  strategies: StrategyListItem[];
+}
+
 /** Estrategia con su ubicación virtual y tags (devuelta por `list_strategies`). */
 export interface StrategyListItem {
   strategy: Strategy;

@@ -59,6 +59,16 @@ pub trait StrategyRepository {
     fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()>;
     /// Conteos de la biblioteca por estado.
     fn stats(&self) -> Result<LibraryStats>;
+    /// Estrategias con el mismo hash (posibles duplicados entre carpetas).
+    fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>>;
+}
+
+/// Grupo de estrategias con el mismo contenido (hash).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DuplicateGroup {
+    pub hash: String,
+    pub count: i64,
+    pub strategies: Vec<StrategyListItem>,
 }
 
 /// Conteos de la biblioteca (para la UI).
