@@ -77,7 +77,17 @@ export interface DuplicateGroup {
   strategies: StrategyListItem[];
 }
 
-/** Estrategia con su ubicación virtual y tags (devuelta por `list_strategies`). */
+export type SortKey =
+  | "name"
+  | "symbol"
+  | "timeframe"
+  | "status"
+  | "created_at"
+  | "last_seen_at"
+  | "file_size";
+
+export type SortDir = "asc" | "desc";
+
 export interface StrategyListItem {
   strategy: Strategy;
   folder_id: number | null;

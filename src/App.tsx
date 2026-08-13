@@ -10,12 +10,15 @@ import { useUiStore } from "./store/ui";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
+import { SortControl } from "./components/SortControl";
 import { Sidebar } from "./components/Sidebar";
 import { StatusFilter } from "./components/StatusFilter";
 import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
 import type {
   Collection,
+  SortDir,
+  SortKey,
   Strategy,
   StrategyListItem,
   StrategyStatus,
@@ -43,6 +46,8 @@ export default function App() {
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [sortBy, setSortBy] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
@@ -299,6 +304,41 @@ export default function App() {
   const duplicateGroups = duplicatesQuery.data ?? [];
   const duplicatesCount = duplicateGroups.reduce((acc, g) => acc + g.count, 0);
 
+  const sortedItems = useMemo(() => {
+    const arr = [...items];
+    const dir = sortDir === "asc" ? 1 : -1;
+    arr.sort((a, b) => {
+      const sa = a.strategy;
+      const sb = b.strategy;
+      let cmp = 0;
+      switch (sortBy) {
+        case "name":
+          cmp = sa.display_name.localeCompare(sb.display_name, "es", { numeric: true });
+          break;
+        case "symbol":
+          cmp = (sa.symbol ?? "").localeCompare(sb.symbol ?? "");
+          break;
+        case "timeframe":
+          cmp = (sa.timeframe ?? "").localeCompare(sb.timeframe ?? "");
+          break;
+        case "status":
+          cmp = sa.status.localeCompare(sb.status);
+          break;
+        case "created_at":
+          cmp = sa.created_at - sb.created_at;
+          break;
+        case "last_seen_at":
+          cmp = sa.last_seen_at - sb.last_seen_at;
+          break;
+        case "file_size":
+          cmp = (sa.file_size ?? 0) - (sb.file_size ?? 0);
+          break;
+      }
+      return cmp * dir;
+    });
+    return arr;
+  }, [items, sortBy, sortDir]);
+
   return (
     <DndContext
       sensors={sensors}
@@ -402,6 +442,16 @@ export default function App() {
                     {selectMode ? "Salir de selección" : "Seleccionar"}
                   </button>
                 )}
+                {!duplicates && (
+                  <SortControl
+                    sortBy={sortBy}
+                    sortDir={sortDir}
+                    onChange={(key, dir) => {
+                      setSortBy(key);
+                      setSortDir(dir);
+                    }}
+                  />
+                )}
                 <span className="text-xs text-muted">
                   {duplicates
                     ? `${duplicatesCount} estrategias`
@@ -451,7 +501,7 @@ export default function App() {
               />
             ) : (
               <StrategyList
-                items={items}
+                items={sortedItems}
                 tags={tags}
                 isLoading={strategiesQuery.isLoading}
                 search={debouncedSearch}
