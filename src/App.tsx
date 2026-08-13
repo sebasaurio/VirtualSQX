@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ import type {
 
 export default function App() {
   const queryClient = useQueryClient();
+  const searchRef = useRef<HTMLInputElement>(null);
   const search = useUiStore((s) => s.search);
   const folderId = useUiStore((s) => s.folderId);
   const collectionId = useUiStore((s) => s.collectionId);
@@ -51,6 +52,18 @@ export default function App() {
   const [sortBy, setSortBy] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
@@ -374,7 +387,7 @@ export default function App() {
         <header className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4">
           <div className="font-semibold tracking-tight">SQX Organizer</div>
           <div className="flex-1" />
-          <SearchBar />
+          <SearchBar ref={searchRef} />
           <button
             className="rounded-md p-1.5 text-muted transition hover:text-accent"
             title="Configuración"

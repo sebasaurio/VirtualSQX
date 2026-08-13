@@ -111,6 +111,7 @@ export function StrategyCard({
       ref={setNodeRef}
       style={style}
       onClick={selectMode ? onToggleSelect : undefined}
+      onDoubleClick={onOpenFile}
       className={`flex items-center gap-3 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5 transition ${
         isDragging ? "opacity-40" : "hover:border-accent/40"
       } ${selectMode ? "cursor-pointer" : ""} ${selected ? "border-accent/60 bg-accent/5" : ""}`}
