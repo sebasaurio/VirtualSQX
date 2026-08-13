@@ -165,6 +165,24 @@ fn direction_str(d: Direction) -> &'static str {
 // Repositorio de estrategias
 // ---------------------------------------------------------------------------
 
+/// Añade la cláusula de búsqueda de texto (nombre, símbolo, timeframe,
+/// instrumento, broker y tags) a una consulta de estrategias.
+fn push_search_clause(
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::ToSql>>,
+    p: &str,
+    q: &str,
+) {
+    sql.push_str(&format!(
+        " AND ({p}display_name LIKE ? OR {p}file_name LIKE ? OR {p}symbol LIKE ? OR {p}timeframe LIKE ? OR {p}instrument LIKE ? OR {p}broker LIKE ? \
+         OR EXISTS (SELECT 1 FROM strategy_tags st_s JOIN tags t_s ON t_s.id = st_s.tag_id WHERE st_s.strategy_id = {p}id AND t_s.name LIKE ?))"
+    ));
+    let like = format!("%{}%", q.trim());
+    for _ in 0..7 {
+        params.push(Box::new(like.clone()));
+    }
+}
+
 pub struct SqliteStrategyRepository<'a> {
     conn: &'a mut Connection,
 }
@@ -246,11 +264,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         }
         if let Some(q) = search {
             if !q.trim().is_empty() {
-                sql.push_str(" AND (display_name LIKE ? OR file_name LIKE ? OR symbol LIKE ? OR timeframe LIKE ?)");
-                let like = format!("%{}%", q.trim());
-                for _ in 0..4 {
-                    params.push(Box::new(like.clone()));
-                }
+                push_search_clause(&mut sql, &mut params, "", q);
             }
         }
         sql.push_str(" ORDER BY last_seen_at DESC");
@@ -293,11 +307,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         }
         if let Some(q) = search {
             if !q.trim().is_empty() {
-                sql.push_str(" AND (s.display_name LIKE ? OR s.file_name LIKE ? OR s.symbol LIKE ? OR s.timeframe LIKE ?)");
-                let like = format!("%{}%", q.trim());
-                for _ in 0..4 {
-                    params.push(Box::new(like.clone()));
-                }
+                push_search_clause(&mut sql, &mut params, "s.", q);
             }
         }
         sql.push_str(" ORDER BY s.last_seen_at DESC");
@@ -401,11 +411,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         }
         if let Some(q) = search {
             if !q.trim().is_empty() {
-                sql.push_str(" AND (s.display_name LIKE ? OR s.file_name LIKE ? OR s.symbol LIKE ? OR s.timeframe LIKE ?)");
-                let like = format!("%{}%", q.trim());
-                for _ in 0..4 {
-                    params.push(Box::new(like.clone()));
-                }
+                push_search_clause(&mut sql, &mut params, "s.", q);
             }
         }
         sql.push_str(" ORDER BY s.last_seen_at DESC");
@@ -438,11 +444,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         }
         if let Some(q) = search {
             if !q.trim().is_empty() {
-                sql.push_str(" AND (s.display_name LIKE ? OR s.file_name LIKE ? OR s.symbol LIKE ? OR s.timeframe LIKE ?)");
-                let like = format!("%{}%", q.trim());
-                for _ in 0..4 {
-                    params.push(Box::new(like.clone()));
-                }
+                push_search_clause(&mut sql, &mut params, "s.", q);
             }
         }
         sql.push_str(" ORDER BY s.last_seen_at DESC");
@@ -1100,6 +1102,37 @@ mod tests {
             };
             assert_eq!(list.len(), 2);
         }
+    }
+
+    #[test]
+    fn search_filters_by_text() {
+        use crate::{fs::WindowsFileSystem, hasher::Sha256Hasher};
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("alpha.sqx"), "<a/>").unwrap();
+        std::fs::write(dir.path().join("beta.sqx"), "<b/>").unwrap();
+        std::fs::write(dir.path().join("gamma.sqx"), "<c/>").unwrap();
+
+        let folder = {
+            let mut repo = SqliteSourceFolderRepository::new(store.conn());
+            add_source_folder(&mut repo, dir.path().to_string_lossy().as_ref(), false).unwrap()
+        };
+        let _ = scan_source_folder(
+            &WindowsFileSystem,
+            &Sha256Hasher,
+            &NullParser,
+            &mut SqliteStrategyRepository::new(store.conn()),
+            &folder,
+        )
+        .unwrap();
+
+        let list = {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            repo.list_with_folder(None, None, Some("alp")).unwrap()
+        };
+        assert_eq!(list.len(), 1, "la búsqueda por texto debe filtrar");
+        assert_eq!(list[0].strategy.file_name, "alpha.sqx");
     }
 
     #[test]

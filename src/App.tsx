@@ -433,6 +433,31 @@ export default function App() {
   const recentItems = recentQuery.data ?? [];
   const orphanItems = orphansQuery.data ?? [];
 
+  // Búsqueda de texto aplicada también a las vistas que no usan SQL
+  // (Recientes, Huérfanos, Duplicados).
+  const matchesSearch = (item: StrategyListItem, q: string): boolean => {
+    if (!q) return true;
+    const s = item.strategy;
+    const haystack = [
+      s.display_name,
+      s.file_name,
+      s.symbol,
+      s.timeframe,
+      s.instrument,
+      s.broker,
+      ...item.tags,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q.toLowerCase());
+  };
+  const visibleRecent = recentItems.filter((i) => matchesSearch(i, debouncedSearch));
+  const visibleOrphans = orphanItems.filter((i) => matchesSearch(i, debouncedSearch));
+  const visibleGroups = duplicateGroups
+    .map((g) => ({ ...g, strategies: g.strategies.filter((i) => matchesSearch(i, debouncedSearch)) }))
+    .filter((g) => g.strategies.length > 0);
+
   const sortedItems = useMemo(() => {
     const arr = [...items];
     const dir = sortDir === "asc" ? 1 : -1;
@@ -674,11 +699,11 @@ export default function App() {
                 )}
                 <span className="text-xs text-muted">
                   {duplicates
-                    ? `${duplicatesCount} estrategias`
+                    ? `${visibleGroups.reduce((a, g) => a + g.count, 0)} estrategias`
                     : orphans
-                      ? `${orphanItems.length} huérfanos`
+                      ? `${visibleOrphans.length} huérfanos`
                       : recent
-                        ? `${recentItems.length} estrategias`
+                        ? `${visibleRecent.length} estrategias`
                         : instrument || broker
                           ? `${strategiesQuery.data?.length ?? "…"} de ${
                               statsQuery.data?.total ?? "…"
@@ -729,12 +754,12 @@ export default function App() {
             )}
             {orphans ? (
               <OrphansView
-                items={orphanItems}
+                items={visibleOrphans}
                 onRemove={(strategyId) => removeStrategyMutation.mutate(strategyId)}
               />
             ) : duplicates ? (
               <DuplicatesView
-                groups={duplicateGroups}
+                groups={visibleGroups}
                 tags={tags}
                 onSetStatus={(strategyId, status) =>
                   statusMutation.mutate({ strategyId, status })
@@ -754,7 +779,7 @@ export default function App() {
               />
             ) : viewMode === "board" ? (
               <StrategyBoard
-                items={recent ? recentItems : sortedItems}
+                items={recent ? visibleRecent : sortedItems}
                 tags={tags}
                 onSetStatus={(strategyId, status) =>
                   statusMutation.mutate({ strategyId, status })
@@ -768,7 +793,7 @@ export default function App() {
               />
             ) : (
               <StrategyList
-                items={recent ? recentItems : sortedItems}
+                items={recent ? visibleRecent : sortedItems}
                 tags={tags}
                 isLoading={recent ? recentQuery.isLoading : strategiesQuery.isLoading}
                 search={debouncedSearch}
