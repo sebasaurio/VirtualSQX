@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileX,
   Folder as FolderIcon,
   FolderOpen,
   Inbox,
@@ -389,6 +390,9 @@ interface SidebarProps {
   duplicatesCount: number;
   recent: boolean;
   onSelectRecent: () => void;
+  orphans: boolean;
+  onSelectOrphans: () => void;
+  orphansCount: number;
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
@@ -432,6 +436,9 @@ export function Sidebar({
   duplicatesCount,
   recent,
   onSelectRecent,
+  orphans,
+  onSelectOrphans,
+  orphansCount,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -569,6 +576,24 @@ export function Sidebar({
         >
           <Clock className={`h-4 w-4 ${recent ? "text-accent" : "text-muted"}`} />
           <span className="min-w-0 flex-1 truncate">Recientes</span>
+        </div>
+
+        {/* Huérfanos: registros cuyo archivo ya no existe */}
+        <div
+          onClick={onSelectOrphans}
+          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
+            orphans
+              ? "bg-surface-2 font-medium text-accent"
+              : "text-foreground/80 hover:bg-surface-2"
+          }`}
+        >
+          <FileX className={`h-4 w-4 ${orphans ? "text-accent" : "text-muted"}`} />
+          <span className="min-w-0 flex-1 truncate">Huérfanos</span>
+          {orphansCount > 0 && (
+            <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+              {orphansCount}
+            </span>
+          )}
         </div>
 
         {/* Duplicados: vista de estrategias con el mismo contenido */}

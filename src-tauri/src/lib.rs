@@ -510,6 +510,25 @@ fn library_counts(
     ))
 }
 
+/// Estrategias cuyo archivo `.sqx` ya no existe en disco.
+#[tauri::command]
+fn list_orphan_strategies(state: State<'_, AppState>) -> Result<Vec<StrategyListItem>> {
+    let mut store = state.store.lock().unwrap();
+    let items = use_cases::list_strategy_items(&SqliteStrategyRepository::new(store.conn()), None, None, None)?;
+    Ok(items
+        .into_iter()
+        .filter(|item| !std::path::Path::new(&item.strategy.file_path).exists())
+        .collect())
+}
+
+/// Elimina el registro de una estrategia (no toca el archivo físico).
+#[tauri::command]
+fn remove_strategy(state: State<'_, AppState>, strategy_id: i64) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::remove_strategy(&mut repo, strategy_id)
+}
+
 /// Muestra un archivo en el Explorador de Windows (seleccionado).
 #[tauri::command]
 fn reveal_strategy_in_explorer(file_path: String) -> Result<()> {
@@ -705,6 +724,8 @@ pub fn run() {
             open_strategy_file,
             list_recent_strategies,
             library_counts,
+            list_orphan_strategies,
+            remove_strategy,
             reveal_strategy_in_explorer,
             app_data_path,
             open_data_dir,

@@ -457,6 +457,14 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         Ok(LibraryStats { total, by_status })
     }
 
+    fn remove(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM strategies WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sf.folder_id, \

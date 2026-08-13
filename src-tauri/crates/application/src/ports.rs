@@ -65,6 +65,8 @@ pub trait StrategyRepository {
     fn set_notes(&mut self, strategy_id: i64, notes: &str) -> Result<()>;
     /// Conteos de la biblioteca por estado.
     fn stats(&self) -> Result<LibraryStats>;
+    /// Elimina el registro de una estrategia (no toca el archivo físico).
+    fn remove(&mut self, id: i64) -> Result<()>;
     /// Estrategias con el mismo hash (posibles duplicados entre carpetas).
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>>;
     /// Marca la estrategia que coincide con la ruta como «vista ahora».

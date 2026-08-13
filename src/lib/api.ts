@@ -49,6 +49,10 @@ export const api = {
   libraryCounts: () =>
     call<[FolderCount[], CollectionCount[]]>("library_counts"),
 
+  listOrphans: () => call<StrategyListItem[]>("list_orphan_strategies"),
+
+  removeStrategy: (strategyId: number) => call<void>("remove_strategy", { strategyId }),
+
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),
 

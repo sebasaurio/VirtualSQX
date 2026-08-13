@@ -8,6 +8,7 @@ import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
 import { DuplicatesView } from "./components/DuplicatesView";
+import { OrphansView } from "./components/OrphansView";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
 import { SettingsModal } from "./components/SettingsModal";
@@ -38,9 +39,11 @@ export default function App() {
   const status = useUiStore((s) => s.status);
   const duplicates = useUiStore((s) => s.duplicates);
   const recent = useUiStore((s) => s.recent);
+  const orphans = useUiStore((s) => s.orphans);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
   const setRecent = useUiStore((s) => s.setRecent);
+  const setOrphans = useUiStore((s) => s.setOrphans);
   const setTagId = useUiStore((s) => s.setTagId);
   const setStatus = useUiStore((s) => s.setStatus);
   const setDuplicates = useUiStore((s) => s.setDuplicates);
@@ -104,6 +107,11 @@ export default function App() {
     queryFn: () => api.listRecent(20),
   });
 
+  const orphansQuery = useQuery({
+    queryKey: ["orphans"],
+    queryFn: api.listOrphans,
+  });
+
   const countsQuery = useQuery({
     queryKey: ["counts"],
     queryFn: api.libraryCounts,
@@ -130,6 +138,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["duplicates"] });
     queryClient.invalidateQueries({ queryKey: ["recent"] });
     queryClient.invalidateQueries({ queryKey: ["counts"] });
+    queryClient.invalidateQueries({ queryKey: ["orphans"] });
   };
 
   useEffect(() => {
@@ -300,6 +309,11 @@ export default function App() {
     },
   });
 
+  const removeStrategyMutation = useMutation({
+    mutationFn: (strategyId: number) => api.removeStrategy(strategyId),
+    onSuccess: invalidateAll,
+  });
+
   const handleDragStart = (event: DragStartEvent) => {
     const strategy = event.active.data.current?.strategy as Strategy | undefined;
     setActiveDrag(strategy ?? null);
@@ -342,6 +356,7 @@ export default function App() {
   const folderName = useMemo(() => {
     if (duplicates) return "Duplicados";
     if (recent) return "Recientes";
+    if (orphans) return "Huérfanos";
     if (tagId != null) {
       return `#${tags.find((t) => t.id === tagId)?.name ?? "tag"}`;
     }
@@ -350,12 +365,13 @@ export default function App() {
     }
     if (folderId === null) return "Unorganized";
     return folders.find((f) => f.id === folderId)?.name ?? "Carpeta";
-  }, [folders, collections, tags, folderId, collectionId, tagId, duplicates, recent]);
+  }, [folders, collections, tags, folderId, collectionId, tagId, duplicates, recent, orphans]);
 
   const items: StrategyListItem[] = strategiesQuery.data ?? [];
   const duplicateGroups = duplicatesQuery.data ?? [];
   const duplicatesCount = duplicateGroups.reduce((acc, g) => acc + g.count, 0);
   const recentItems = recentQuery.data ?? [];
+  const orphanItems = orphansQuery.data ?? [];
 
   const sortedItems = useMemo(() => {
     const arr = [...items];
@@ -430,6 +446,9 @@ export default function App() {
             duplicatesCount={duplicatesCount}
             recent={recent}
             onSelectRecent={() => setRecent(true)}
+            orphans={orphans}
+            onSelectOrphans={() => setOrphans(true)}
+            orphansCount={orphanItems.length}
             onCreateFolder={(name, parentId) =>
               api.createVirtualFolder(name, parentId).then(() => invalidateAll())
             }
@@ -496,7 +515,7 @@ export default function App() {
                 )}
               </h2>
               <div className="flex items-center gap-3">
-                {!duplicates && (
+                {!duplicates && !orphans && (
                   <button
                     onClick={toggleSelectMode}
                     className={`rounded-md px-2 py-1 text-xs transition ${
@@ -530,9 +549,11 @@ export default function App() {
                 <span className="text-xs text-muted">
                   {duplicates
                     ? `${duplicatesCount} estrategias`
-                    : recent
-                      ? `${recentItems.length} estrategias`
-                      : `${strategiesQuery.data?.length ?? "…"} estrategias`}
+                    : orphans
+                      ? `${orphanItems.length} huérfanos`
+                      : recent
+                        ? `${recentItems.length} estrategias`
+                        : `${strategiesQuery.data?.length ?? "…"} estrategias`}
                 </span>
               </div>
             </header>
@@ -554,7 +575,7 @@ export default function App() {
                 />
               </div>
             )}
-            {!duplicates && !recent && (
+            {!duplicates && !recent && !orphans && (
               <div className="mb-3">
                 <StatusFilter
                   selected={status}
@@ -563,7 +584,12 @@ export default function App() {
                 />
               </div>
             )}
-            {duplicates ? (
+            {orphans ? (
+              <OrphansView
+                items={orphanItems}
+                onRemove={(strategyId) => removeStrategyMutation.mutate(strategyId)}
+              />
+            ) : duplicates ? (
               <DuplicatesView
                 groups={duplicateGroups}
                 tags={tags}

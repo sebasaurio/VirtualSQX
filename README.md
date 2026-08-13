@@ -40,14 +40,14 @@ MVP en construcción (V0.4). Funcionalidad actual:
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.
 - **Exportar a CSV** la vista actual (con carpeta, tags, notas y estado).
 - **Vigilancia automática**: se re-escanea la carpeta afectada al detectar cambios en los archivos `.sqx` (con debounce), y la biblioteca se refresca sola.
-- **Detección de duplicados**: vista que agrupa estrategias con el mismo contenido (mismo hash SHA-256).
-- Vista **Unorganized**, **Recientes** (las 20 últimas abiertas) + búsqueda por nombre, símbolo o timeframe, y **ordenación** por varios campos.
+- **Detección de duplicados**: vista que agrupa estrategias con el mismo contenido (mismo hash SHA-256) y **archiva en bloque** las copias sobrantes.
+- Vista **Unorganized**, **Recientes** (las 20 últimas abiertas) y **Huérfanos** (registros cuyo archivo ya no existe, con opción de quitar de la biblioteca) + búsqueda por nombre, símbolo o timeframe, y **ordenación** por varios campos.
+- **Exportar/importar el esquema de organización** (carpetas, colecciones y tags) en JSON, idempotente por nombre.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
 Pendiente (roadmap):
-- Exportar/importar la configuración (carpetas, colecciones, tags).
 - Vista en lista compacta / columnas.
-- Papelera y archivos huérfanos (estrategias cuyo `.sqx` ya no existe).
+- Papelera.
 
 ## Stack
 

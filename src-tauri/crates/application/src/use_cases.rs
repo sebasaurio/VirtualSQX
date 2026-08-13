@@ -206,6 +206,11 @@ pub fn list_collection_counts<R: StrategyRepository>(repo: &R) -> Result<Vec<Col
     repo.collection_counts()
 }
 
+/// Elimina el registro de una estrategia (no toca el archivo físico).
+pub fn remove_strategy<R: StrategyRepository>(repo: &mut R, id: i64) -> Result<()> {
+    repo.remove(id)
+}
+
 /// Mueve una carpeta virtual una posición arriba (`-1`) o abajo (`1`).
 pub fn move_virtual_folder<R: VirtualFolderRepository>(
     repo: &mut R,
@@ -678,6 +683,14 @@ mod tests {
                     })
                     .collect(),
             })
+        }
+        fn remove(&mut self, id: i64) -> Result<()> {
+            self.items.retain(|s| s.id != id);
+            self.folder_of.remove(&id);
+            for members in self.membership.values_mut() {
+                members.retain(|m| *m != id);
+            }
+            Ok(())
         }
         fn list_duplicates(&self) -> Result<Vec<crate::ports::DuplicateGroup>> {
             let mut by_hash: HashMap<String, Vec<StrategyListItem>> = HashMap::new();
