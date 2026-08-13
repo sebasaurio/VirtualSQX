@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import { Settings } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { api } from "./lib/api";
@@ -31,6 +32,7 @@ export default function App() {
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [scanningAll, setScanningAll] = useState(false);
+  const [watching, setWatching] = useState(false);
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -79,6 +81,19 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["library_stats"] });
   };
 
+  useEffect(() => {
+    api
+      .startWatching()
+      .then(() => setWatching(true))
+      .catch(() => setWatching(false));
+    const unlisten = listen("library-changed", () => {
+      queryClient.invalidateQueries();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
   const addFolderMutation = useMutation({
     mutationFn: async () => {
       const path = await api.pickFolder();
@@ -88,6 +103,7 @@ export default function App() {
     onSuccess: (folder) => {
       if (!folder) return;
       queryClient.invalidateQueries({ queryKey: ["source_folders"] });
+      api.startWatching();
     },
   });
 
@@ -117,7 +133,10 @@ export default function App() {
 
   const deleteSourceFolderMutation = useMutation({
     mutationFn: (id: number) => api.removeSourceFolder(id),
-    onSuccess: invalidateAll,
+    onSuccess: () => {
+      api.startWatching();
+      invalidateAll();
+    },
   });
 
   const exportBackup = async () => {
@@ -272,6 +291,14 @@ export default function App() {
             scanningId={scanningId}
             scanningAll={scanningAll}
             stats={statsQuery.data}
+            watching={watching}
+            onToggleWatching={() => {
+              if (watching) {
+                api.stopWatching().then(() => setWatching(false));
+              } else {
+                api.startWatching().then(() => setWatching(true));
+              }
+            }}
           />
 
           <main className="min-w-0 flex-1 overflow-y-auto p-4">

@@ -43,3 +43,4 @@ dirs = "6"
 log = { version = "0.4", features = ["std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 regex = "1"
+notify = "8"

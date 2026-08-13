@@ -36,10 +36,11 @@ MVP en construcción (V0.3). Funcionalidad actual:
 - **Abrir archivo y mostrar en el Explorador** desde cada tarjeta.
 - **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived.
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.
+- **Vigilancia automática**: se re-escanea la carpeta afectada al detectar cambios en los archivos `.sqx` (con debounce), y la biblioteca se refresca sola.
 - Vista **Unorganized** + búsqueda por nombre, símbolo o timeframe.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
-Pendiente (roadmap): file watcher, etc.
+Pendiente (roadmap): etc.
 
 ## Stack
 

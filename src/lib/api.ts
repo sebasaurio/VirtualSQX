@@ -41,6 +41,12 @@ export const api = {
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),
 
+  startWatching: () => call<void>("start_watching"),
+
+  stopWatching: () => call<void>("stop_watching"),
+
+  isWatching: () => call<boolean>("is_watching"),
+
   listStrategies: (opts: {
     folderId?: number | null;
     status?: StrategyStatus;

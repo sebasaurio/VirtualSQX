@@ -3,9 +3,12 @@
 
 mod logger;
 
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use sqx_application::ports::{LibraryStats, SourceFolderRepository, StrategyListItem};
+use sqx_application::ports::{
+    FolderWatcherPort, LibraryStats, SourceFolderRepository, StrategyListItem,
+};
 use sqx_application::use_cases::{self, ScanSummary};
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -13,15 +16,16 @@ use sqx_domain::strategy::StrategyStatus;
 use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
-    Sha256Hasher, SqliteCollectionRepository, SqliteSourceFolderRepository, SqliteStore,
-    SqliteStrategyRepository, SqliteTagRepository, SqliteVirtualFolderRepository, SqxParserImpl,
-    WindowsFileSystem,
+    containing_folder, NotifyFolderWatcher, Sha256Hasher, SqliteCollectionRepository,
+    SqliteSourceFolderRepository, SqliteStore, SqliteStrategyRepository, SqliteTagRepository,
+    SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
 };
 use sqx_shared::Result;
-use tauri::State;
+use tauri::{Emitter, Manager, State};
 
 struct AppState {
-    store: Mutex<SqliteStore>,
+    store: Arc<Mutex<SqliteStore>>,
+    watcher: Mutex<Option<NotifyFolderWatcher>>,
 }
 
 /// Lista las carpetas fuente registradas.
@@ -137,6 +141,83 @@ fn export_backup(dest_path: String) -> Result<()> {
     let src = sqx_infrastructure::app_data_dir()?.join("database.sqlite");
     std::fs::copy(&src, &dest_path).map_err(|e| sqx_shared::Error::Io(e.to_string()))?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Vigilancia automática de carpetas fuente
+// ---------------------------------------------------------------------------
+
+/// Escanea una carpeta fuente por id (usado desde el hilo del watcher).
+fn scan_folder_internal(store: &Arc<Mutex<SqliteStore>>, folder_id: i64) {
+    let mut conn_guard = store.lock().unwrap();
+    let folder = {
+        let repo = SqliteSourceFolderRepository::new(conn_guard.conn());
+        match repo.get(folder_id) {
+            Ok(Some(f)) => f,
+            _ => return,
+        }
+    };
+    let fs = WindowsFileSystem;
+    let hasher = Sha256Hasher;
+    let parser = SqxParserImpl;
+    let mut repo = SqliteStrategyRepository::new(conn_guard.conn());
+    if use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder).is_ok() {
+        let mut source_repo = SqliteSourceFolderRepository::new(conn_guard.conn());
+        let _ = source_repo.update_last_scan(folder.id, use_cases::now_unix());
+    }
+}
+
+/// Arranca (o reconstruye) la vigilancia sobre todas las carpetas fuente.
+#[tauri::command]
+fn start_watching(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<()> {
+    let paths: Vec<PathBuf> = {
+        let mut conn_guard = state.store.lock().unwrap();
+        let repo = SqliteSourceFolderRepository::new(conn_guard.conn());
+        repo.list()?
+            .into_iter()
+            .filter(|f| f.enabled)
+            .map(|f| PathBuf::from(f.path))
+            .collect()
+    };
+
+    let mut watcher_guard = state.watcher.lock().unwrap();
+    let watcher = watcher_guard.get_or_insert_with(NotifyFolderWatcher::new);
+
+    let store = state.store.clone();
+    let handle = app.clone();
+    watcher.watch(&paths, true, move |changed_path: PathBuf| {
+        let folders: Vec<(i64, PathBuf)> = {
+            let mut conn_guard = store.lock().unwrap();
+            let repo = SqliteSourceFolderRepository::new(conn_guard.conn());
+            match repo.list() {
+                Ok(fs) => fs
+                    .into_iter()
+                    .filter(|f| f.enabled)
+                    .map(|f| (f.id, PathBuf::from(f.path)))
+                    .collect(),
+                Err(_) => Vec::new(),
+            }
+        };
+        if let Some(id) = containing_folder(&changed_path, &folders) {
+            scan_folder_internal(&store, id);
+        }
+        let _ = handle.emit("library-changed", ());
+    })
+}
+
+/// Detiene la vigilancia automática.
+#[tauri::command]
+fn stop_watching(state: State<'_, AppState>) -> Result<()> {
+    if let Some(mut watcher) = state.watcher.lock().unwrap().take() {
+        watcher.stop();
+    }
+    Ok(())
+}
+
+/// Indica si la vigilancia automática está activa.
+#[tauri::command]
+fn is_watching(state: State<'_, AppState>) -> Result<bool> {
+    Ok(state.watcher.lock().unwrap().is_some())
 }
 
 /// Mueve una estrategia a una carpeta virtual (o a Unorganized con `None`).
@@ -380,10 +461,17 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AppState {
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
+            watcher: Mutex::new(None),
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let state = app.state::<AppState>();
+            let _ = start_watching(handle, state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_source_folders,
             add_source_folder,
@@ -392,6 +480,9 @@ pub fn run() {
             remove_source_folder,
             library_stats,
             export_backup,
+            start_watching,
+            stop_watching,
+            is_watching,
             list_strategies,
             move_strategy_to_folder,
             set_strategy_status,

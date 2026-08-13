@@ -10,6 +10,15 @@ use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::Result;
 
+/// Observa cambios en carpetas físicas y notifica los archivos afectados
+/// (con debounce). El callback corre en un hilo separado.
+pub trait FolderWatcherPort {
+    fn watch<F>(&mut self, paths: &[PathBuf], recursive: bool, on_change: F) -> Result<()>
+    where
+        F: FnMut(PathBuf) + Send + 'static;
+    fn stop(&mut self);
+}
+
 /// Datos de metadatos de un archivo del sistema.
 #[derive(Debug, Clone)]
 pub struct ScanFileMeta {

@@ -3,6 +3,8 @@ import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  Eye,
+  EyeOff,
   Folder as FolderIcon,
   FolderOpen,
   Inbox,
@@ -331,6 +333,8 @@ interface SidebarProps {
   scanningId: number | null;
   scanningAll: boolean;
   stats: LibraryStats | undefined;
+  watching: boolean;
+  onToggleWatching: () => void;
 }
 
 interface TreeNode {
@@ -364,6 +368,8 @@ export function Sidebar({
   scanningId,
   scanningAll,
   stats,
+  watching,
+  onToggleWatching,
 }: SidebarProps) {
   const queryClient = useQueryClient();
 
@@ -709,12 +715,28 @@ export function Sidebar({
           >
             Exportar backup
           </button>
-          <button
-            onClick={() => queryClient.invalidateQueries()}
-            className="flex-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
-          >
-            Refrescar
-          </button>
+        <button
+          onClick={onToggleWatching}
+          className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition ${
+            watching
+              ? "border-accent/40 text-accent"
+              : "border-border text-muted hover:border-accent hover:text-accent"
+          }`}
+          title={watching ? "Detener vigilancia automática" : "Activar vigilancia automática"}
+        >
+          {watching ? (
+            <Eye className="h-3.5 w-3.5" />
+          ) : (
+            <EyeOff className="h-3.5 w-3.5" />
+          )}
+          {watching ? "Vigilando" : "Vigilancia: no"}
+        </button>
+        <button
+          onClick={() => queryClient.invalidateQueries()}
+          className="flex-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
+        >
+          Refrescar
+        </button>
         </div>
       </div>
     </aside>
