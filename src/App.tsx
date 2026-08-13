@@ -251,8 +251,8 @@ export default function App() {
   });
 
   const batchStatusMutation = useMutation({
-    mutationFn: ({ status }: { status: StrategyStatus }) =>
-      api.setStatusBatch([...selectedIds], status),
+    mutationFn: ({ status, idsOverride }: { status: StrategyStatus; idsOverride?: number[] }) =>
+      api.setStatusBatch(idsOverride ?? [...selectedIds], status),
     onSuccess: () => {
       setSelectedIds(new Set());
       invalidateAll();
@@ -575,6 +575,13 @@ export default function App() {
                 onOpenFile={(filePath) => api.openStrategyFile(filePath)}
                 onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
                 onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
+                onArchiveDuplicates={(group) => {
+                  const [, ...copies] = group.strategies;
+                  batchStatusMutation.mutate({
+                    status: "ARCHIVED",
+                    idsOverride: copies.map((c) => c.strategy.id),
+                  });
+                }}
               />
             ) : (
               <StrategyList

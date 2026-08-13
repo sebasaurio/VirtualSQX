@@ -1,4 +1,4 @@
-import { Copy } from "lucide-react";
+import { Archive, Copy } from "lucide-react";
 import type { DuplicateGroup, StrategyStatus, Tag } from "../types";
 import { StrategyCard } from "./StrategyCard";
 
@@ -11,6 +11,8 @@ interface DuplicatesViewProps {
   onOpenFile: (filePath: string) => void;
   onRevealFile: (filePath: string) => void;
   onSetNotes: (strategyId: number, notes: string) => void;
+  /** Archiva todas las copias del grupo menos la que se conserva. */
+  onArchiveDuplicates: (group: DuplicateGroup) => void;
 }
 
 export function DuplicatesView({
@@ -22,6 +24,7 @@ export function DuplicatesView({
   onOpenFile,
   onRevealFile,
   onSetNotes,
+  onArchiveDuplicates,
 }: DuplicatesViewProps) {
   if (groups.length === 0) {
     return (
@@ -47,6 +50,16 @@ export function DuplicatesView({
               {group.count} estrategias idénticas · hash{" "}
               <code className="text-muted/70">{group.hash.slice(0, 12)}…</code>
             </span>
+            {group.count > 1 && (
+              <button
+                onClick={() => onArchiveDuplicates(group)}
+                className="ml-auto flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
+                title="Conserva la primera y archiva el resto"
+              >
+                <Archive className="h-3 w-3" />
+                Archivar {group.count - 1} copias
+              </button>
+            )}
           </header>
           <div className="space-y-1.5">
             {group.strategies.map((item) => (
