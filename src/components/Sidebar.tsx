@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
+import { getVersion } from "@tauri-apps/api/app";
 import {
   Check,
   ChevronDown,
@@ -462,6 +463,13 @@ export function Sidebar({
 }: SidebarProps) {
   const queryClient = useQueryClient();
 
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion()
+      .then((v) => setVersion(v))
+      .catch(() => setVersion(""));
+  }, []);
+
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [renamingId, setRenamingId] = useState<number | null>(null);
@@ -859,36 +867,44 @@ export function Sidebar({
             </div>
           </div>
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-col gap-2">
           <button
             onClick={onExportBackup}
-            className="flex-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
+            className="w-full rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
             title="Exportar copia de seguridad de la biblioteca"
           >
             Exportar backup
           </button>
-        <button
-          onClick={onToggleWatching}
-          className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition ${
-            watching
-              ? "border-accent/40 text-accent"
-              : "border-border text-muted hover:border-accent hover:text-accent"
-          }`}
-          title={watching ? "Detener vigilancia automática" : "Activar vigilancia automática"}
-        >
-          {watching ? (
-            <Eye className="h-3.5 w-3.5" />
-          ) : (
-            <EyeOff className="h-3.5 w-3.5" />
-          )}
-          {watching ? "Vigilando" : "Vigilancia: no"}
-        </button>
-        <button
-          onClick={() => queryClient.invalidateQueries()}
-          className="flex-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
-        >
-          Refrescar
-        </button>
+          <div className="flex gap-2">
+            <button
+              onClick={onToggleWatching}
+              className={`flex flex-1 items-center justify-center gap-1.5 overflow-hidden rounded-md border px-2 py-1.5 text-xs font-medium transition ${
+                watching
+                  ? "border-accent/40 text-accent"
+                  : "border-border text-muted hover:border-accent hover:text-accent"
+              }`}
+              title={watching ? "Detener vigilancia automática" : "Activar vigilancia automática"}
+            >
+              {watching ? (
+                <Eye className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">{watching ? "Vigilando" : "Vigilancia: no"}</span>
+            </button>
+            <button
+              onClick={() => queryClient.invalidateQueries()}
+              className="flex flex-1 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-border px-2 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
+              title="Recargar la biblioteca desde la base de datos"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Refrescar</span>
+            </button>
+          </div>
+          <div className="flex items-center justify-between border-t border-border pt-2 text-[10px] text-muted/60">
+            <span>SQX Organizer</span>
+            <span>v{version}</span>
+          </div>
         </div>
       </div>
     </aside>

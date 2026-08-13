@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { getVersion } from "@tauri-apps/api/app";
 import { FileDown, FileUp, FolderOpen, X } from "lucide-react";
 import { api } from "../lib/api";
 
@@ -12,6 +13,11 @@ export function SettingsModal({ onClose, onExportBackup, onImportedConfig }: Set
   const dataPath = useQuery({
     queryKey: ["app-data-path"],
     queryFn: () => api.appDataPath(),
+    staleTime: Infinity,
+  });
+  const version = useQuery({
+    queryKey: ["app-version"],
+    queryFn: () => getVersion(),
     staleTime: Infinity,
   });
 
@@ -94,7 +100,7 @@ export function SettingsModal({ onClose, onExportBackup, onImportedConfig }: Set
           </div>
 
           <div className="border-t border-border pt-3 text-xs text-muted">
-            SQX Strategy Organizer · v0.4
+            SQX Strategy Organizer · v{version.data ?? "…"}
           </div>
         </div>
       </div>

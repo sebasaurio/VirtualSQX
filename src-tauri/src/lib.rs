@@ -36,7 +36,7 @@ fn list_source_folders(state: State<'_, AppState>) -> Result<Vec<SourceFolder>> 
     repo.list()
 }
 
-/// Añade una carpeta fuente (física) a la biblioteca.
+/// Añade una carpeta fuente (física) a la biblioteca y la escanea al instante.
 #[tauri::command]
 fn add_source_folder(
     state: State<'_, AppState>,
@@ -44,8 +44,21 @@ fn add_source_folder(
     recursive: bool,
 ) -> Result<SourceFolder> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteSourceFolderRepository::new(store.conn());
-    use_cases::add_source_folder(&mut repo, &path, recursive)
+    let folder = {
+        let mut repo = SqliteSourceFolderRepository::new(store.conn());
+        use_cases::add_source_folder(&mut repo, &path, recursive)?
+    };
+
+    // El scan inmediato evita depender del watcher (que solo reacciona a eventos futuros).
+    let fs = WindowsFileSystem;
+    let hasher = Sha256Hasher;
+    let parser = SqxParserImpl;
+    let mut strategy_repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::scan_source_folder(&fs, &hasher, &parser, &mut strategy_repo, &folder)?;
+    let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
+    source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
+
+    Ok(folder)
 }
 
 /// Escanea una carpeta fuente: descubre estrategias y actualiza la biblioteca.

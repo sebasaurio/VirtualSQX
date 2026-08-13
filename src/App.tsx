@@ -159,12 +159,13 @@ export default function App() {
     mutationFn: async () => {
       const path = await api.pickFolder();
       if (!path) return null;
-      return api.addSourceFolder(path, false);
+      // SQX guarda las estrategias en subcarpetas: el scan se hace recursivo.
+      return api.addSourceFolder(path, true);
     },
     onSuccess: (folder) => {
       if (!folder) return;
-      queryClient.invalidateQueries({ queryKey: ["source_folders"] });
       api.startWatching();
+      invalidateAll();
     },
   });
 
