@@ -6,9 +6,12 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
-use sqx_application::ports::{SourceFolderRepository, StrategyRepository};
+use sqx_application::ports::{
+    SourceFolderRepository, StrategyListItem, StrategyRepository, VirtualFolderRepository,
+};
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Direction, FileHash, Strategy, StrategyStatus};
+use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 const MIGRATIONS: &[(&str, &str)] = &[("001_init", include_str!("../migrations/001_init.sql"))];
@@ -233,6 +236,75 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    fn list_with_folder(
+        &self,
+        folder_id: Option<i64>,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>> {
+        let mut sql = String::from(
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id \
+             FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             WHERE 1=1",
+        );
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+        match folder_id {
+            Some(fid) => {
+                sql.push_str(" AND EXISTS (SELECT 1 FROM strategy_folders sf2 WHERE sf2.strategy_id = s.id AND sf2.folder_id = ?)");
+                params.push(Box::new(fid));
+            }
+            None => {
+                sql.push_str(
+                    " AND NOT EXISTS (SELECT 1 FROM strategy_folders sf2 WHERE sf2.strategy_id = s.id)",
+                );
+            }
+        }
+        if let Some(st) = status {
+            sql.push_str(" AND s.status = ?");
+            params.push(Box::new(st.as_str().to_string()));
+        }
+        if let Some(q) = search {
+            if !q.trim().is_empty() {
+                sql.push_str(" AND (s.display_name LIKE ? OR s.file_name LIKE ? OR s.symbol LIKE ? OR s.timeframe LIKE ?)");
+                let like = format!("%{}%", q.trim());
+                for _ in 0..4 {
+                    params.push(Box::new(like.clone()));
+                }
+            }
+        }
+        sql.push_str(" ORDER BY s.last_seen_at DESC");
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM strategy_folders WHERE strategy_id = ?1",
+            rusqlite::params![strategy_id],
+        )?;
+        if let Some(fid) = folder_id {
+            tx.execute(
+                "INSERT INTO strategy_folders (strategy_id, folder_id) VALUES (?1, ?2)",
+                rusqlite::params![strategy_id, fid],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
+    Ok(StrategyListItem {
+        strategy: row_to_strategy(row)?,
+        folder_id: row.get(13)?,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +371,77 @@ impl SourceFolderRepository for SqliteSourceFolderRepository<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Repositorio de carpetas virtuales
+// ---------------------------------------------------------------------------
+
+pub struct SqliteVirtualFolderRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteVirtualFolderRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+fn row_to_virtual_folder(row: &rusqlite::Row<'_>) -> rusqlite::Result<VirtualFolder> {
+    Ok(VirtualFolder {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        parent_id: row.get(2)?,
+        sort_order: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+impl VirtualFolderRepository for SqliteVirtualFolderRepository<'_> {
+    fn insert(&mut self, folder: &VirtualFolder) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO virtual_folders (name, parent_id, sort_order, created_at) VALUES (?1,?2,?3,?4)",
+            rusqlite::params![
+                folder.name,
+                folder.parent_id,
+                folder.sort_order,
+                folder.created_at,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn update(&mut self, folder: &VirtualFolder) -> Result<()> {
+        self.conn.execute(
+            "UPDATE virtual_folders SET name=?1, parent_id=?2, sort_order=?3 WHERE id=?4",
+            rusqlite::params![folder.name, folder.parent_id, folder.sort_order, folder.id],
+        )?;
+        Ok(())
+    }
+
+    fn delete(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM virtual_folders WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+
+    fn list(&self) -> Result<Vec<VirtualFolder>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, parent_id, sort_order, created_at FROM virtual_folders ORDER BY sort_order, id",
+        )?;
+        let rows = stmt.query_map([], row_to_virtual_folder)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn get(&self, id: i64) -> Result<Option<VirtualFolder>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, parent_id, sort_order, created_at FROM virtual_folders WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map([id], row_to_virtual_folder)?;
+        Ok(rows.next().transpose()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +504,102 @@ mod tests {
                 repo.list(Some(StrategyStatus::Unorganized), None).unwrap()
             };
             assert_eq!(list.len(), 2);
+        }
+    }
+
+    #[test]
+    fn virtual_folder_roundtrip_and_move() {
+        use sqx_application::use_cases::{
+            create_virtual_folder, list_strategy_items, list_virtual_folders,
+            move_strategy_to_folder, rename_virtual_folder,
+        };
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        // Crea dos carpetas: "Favoritas" y un hijo "Sub".
+        let fav = {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            create_virtual_folder(&mut repo, "  Favoritas  ", None).unwrap()
+        };
+        let sub = {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            create_virtual_folder(&mut repo, "Sub", Some(fav.id)).unwrap()
+        };
+        assert!(sub.id > 0);
+        assert_eq!(fav.name, "Favoritas");
+
+        // Insertar una estrategia directamente (sin scan).
+        let strategy = Strategy {
+            id: 0,
+            file_path: "C:\\SQX\\s.sqx".to_string(),
+            file_name: "s.sqx".to_string(),
+            display_name: "S1".to_string(),
+            symbol: Some("X".to_string()),
+            timeframe: Some("H1".to_string()),
+            direction: Some(Direction::Long),
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+        };
+        let sid = {
+            let mut repo = SqliteStrategyRepository::new(store.conn());
+            repo.insert(&strategy).unwrap()
+        };
+
+        // Inicialmente Unorganized.
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            let items = list_strategy_items(&repo, None, None, None).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].folder_id, None);
+            assert!(list_strategy_items(&repo, Some(fav.id), None, None)
+                .unwrap()
+                .is_empty());
+        }
+
+        // Mover a "Favoritas" y re-renombrar.
+        {
+            let mut repo = SqliteStrategyRepository::new(store.conn());
+            move_strategy_to_folder(&mut repo, sid, Some(fav.id)).unwrap();
+        }
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            let items = list_strategy_items(&repo, Some(fav.id), None, None).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].folder_id, Some(fav.id));
+            assert!(list_strategy_items(&repo, None, None, None)
+                .unwrap()
+                .is_empty());
+        }
+        {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            let renamed = rename_virtual_folder(&mut repo, fav.id, "Top").unwrap();
+            assert_eq!(renamed.name, "Top");
+        }
+        assert_eq!(
+            list_virtual_folders(&SqliteVirtualFolderRepository::new(store.conn()))
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Borrar carpeta padre: hijo cascade + estrategia vuelve a Unorganized
+        // (el move se deshace solo al eliminar la relación strategy_folders).
+        {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            repo.delete(fav.id).unwrap();
+        }
+        {
+            let repo = SqliteVirtualFolderRepository::new(store.conn());
+            assert!(list_virtual_folders(&repo).unwrap().is_empty());
+        }
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            let items = list_strategy_items(&repo, None, None, None).unwrap();
+            assert_eq!(items.len(), 1);
         }
     }
 }

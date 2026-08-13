@@ -2,14 +2,15 @@ import { create } from "zustand";
 
 interface UiState {
   search: string;
-  status: "UNORGANIZED" | "ALL" | null;
+  /** Carpeta virtual seleccionada; `null` = Unorganized. */
+  folderId: number | null;
   setSearch: (value: string) => void;
-  setStatus: (value: UiState["status"]) => void;
+  setFolderId: (value: number | null) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
   search: "",
-  status: "UNORGANIZED",
+  folderId: null,
   setSearch: (search) => set({ search }),
-  setStatus: (status) => set({ status }),
+  setFolderId: (folderId) => set({ folderId }),
 }));

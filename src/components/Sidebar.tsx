@@ -1,6 +1,18 @@
-import { FolderOpen, Inbox, Plus, RefreshCw } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
-import type { SourceFolder } from "../types";
+import {
+  Check,
+  Folder as FolderIcon,
+  FolderOpen,
+  Inbox,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { SourceFolder, VirtualFolder } from "../types";
 
 function formatRelative(ts: number | null): string {
   if (!ts) return "nunca";
@@ -10,6 +22,116 @@ function formatRelative(ts: number | null): string {
   if (secs < 86400) return `hace ${Math.floor(secs / 3600)}h`;
   return `hace ${Math.floor(secs / 86400)}d`;
 }
+
+// ---------------------------------------------------------------------------
+// Fila de carpeta virtual (seleccionable + droppable + renombrable/borrable)
+// ---------------------------------------------------------------------------
+
+interface VirtualFolderRowProps {
+  folder: VirtualFolder;
+  depth: number;
+  selected: boolean;
+  onSelect: () => void;
+  onRename: (newName: string) => void;
+  onDelete: () => void;
+  renaming: boolean;
+  renameValue: string;
+  setRenameValue: (v: string) => void;
+  commitRename: () => void;
+  cancelRename: () => void;
+}
+
+function VirtualFolderRow({
+  folder,
+  depth,
+  selected,
+  onSelect,
+  onRename,
+  onDelete,
+  renaming,
+  renameValue,
+  setRenameValue,
+  commitRename,
+  cancelRename,
+}: VirtualFolderRowProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: `folder-${folder.id}`,
+    data: { folderId: folder.id },
+  });
+
+  if (renaming) {
+    return (
+      <div
+        ref={setNodeRef}
+        style={{ paddingLeft: `${8 + depth * 14}px` }}
+        className="flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-1"
+      >
+        <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted" />
+        <input
+          autoFocus
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitRename();
+            if (e.key === "Escape") cancelRename();
+          }}
+          className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none"
+        />
+        <button className="rounded p-0.5 text-accent" onClick={commitRename} title="Guardar">
+          <Check className="h-3.5 w-3.5" />
+        </button>
+        <button className="rounded p-0.5 text-muted hover:text-foreground" onClick={cancelRename} title="Cancelar">
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ paddingLeft: `${8 + depth * 14}px` }}
+      onClick={onSelect}
+      className={`group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-sm transition ${
+        selected
+          ? "bg-surface-2 font-medium text-accent"
+          : isOver
+            ? "bg-surface-2/80 text-foreground ring-1 ring-inset ring-accent/50"
+            : "text-foreground/80 hover:bg-surface-2"
+      }`}
+    >
+      <FolderIcon className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-accent" : "text-muted"}`} />
+      <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+      <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-accent"
+          title="Renombrar"
+          onClick={(e) => {
+            e.stopPropagation();
+            setRenameValue(folder.name);
+            onRename(folder.name);
+          }}
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-red-400"
+          title="Eliminar carpeta"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sección de carpetas fuente
+// ---------------------------------------------------------------------------
 
 interface SourceFolderListItemProps {
   folder: SourceFolder;
@@ -34,32 +156,191 @@ function SourceFolderListItem({ folder, onScan, scanning }: SourceFolderListItem
           disabled={scanning}
           onClick={() => onScan(folder.id)}
         >
-          {scanning ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          {scanning ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" />
+          )}
         </button>
       </div>
-      <div className="pl-5.5 text-xs text-muted/70">Último scan: {formatRelative(folder.last_scan_at)}</div>
+      <div className="pl-5.5 text-xs text-muted/70">
+        Último scan: {formatRelative(folder.last_scan_at)}
+      </div>
     </li>
   );
 }
 
+// ---------------------------------------------------------------------------
+// Sidebar
+// ---------------------------------------------------------------------------
+
 interface SidebarProps {
-  folders: SourceFolder[];
-  onAddFolder: () => Promise<unknown>;
+  folders: VirtualFolder[];
+  sourceFolders: SourceFolder[];
+  selectedFolderId: number | null;
+  onSelectFolder: (id: number | null) => void;
+  onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
+  onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
+  onDeleteFolder: (folderId: number) => Promise<unknown>;
+  onAddSourceFolder: () => Promise<unknown>;
   onScan: (id: number) => void;
   scanningId: number | null;
 }
 
-export function Sidebar({ folders, onAddFolder, onScan, scanningId }: SidebarProps) {
+interface TreeNode {
+  folder: VirtualFolder;
+  children: TreeNode[];
+}
+
+export function Sidebar({
+  folders,
+  sourceFolders,
+  selectedFolderId,
+  onSelectFolder,
+  onCreateFolder,
+  onRenameFolder,
+  onDeleteFolder,
+  onAddSourceFolder,
+  onScan,
+  scanningId,
+}: SidebarProps) {
   const queryClient = useQueryClient();
+
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  const tree = useMemo<TreeNode[]>(() => {
+    const nodes = new Map<number, TreeNode>();
+    for (const f of folders) nodes.set(f.id, { folder: f, children: [] });
+    const roots: TreeNode[] = [];
+    for (const node of nodes.values()) {
+      const parent = node.folder.parent_id != null ? nodes.get(node.folder.parent_id) : undefined;
+      if (parent) parent.children.push(node);
+      else roots.push(node);
+    }
+    return roots;
+  }, [folders]);
+
+  const parentId = selectedFolderId != null && folders.some((f) => f.id === selectedFolderId)
+    ? selectedFolderId
+    : null;
+
+  const unorganizedDroppable = useDroppable({ id: "folder-unorganized", data: { folderId: null } });
+  const unorganizedStyle = unorganizedDroppable.isOver
+    ? "ring-1 ring-inset ring-accent/50"
+    : "";
+
+  const renderNode = (node: TreeNode, depth: number) => (
+    <div key={node.folder.id} className="space-y-0.5">
+      <VirtualFolderRow
+        folder={node.folder}
+        depth={depth}
+        selected={selectedFolderId === node.folder.id}
+        onSelect={() => onSelectFolder(node.folder.id)}
+        onRename={() => setRenamingId(node.folder.id)}
+        onDelete={() => {
+          if (window.confirm(`¿Eliminar la carpeta «${node.folder.name}»?`)) {
+            onDeleteFolder(node.folder.id);
+          }
+        }}
+        renaming={renamingId === node.folder.id}
+        renameValue={renameValue}
+        setRenameValue={setRenameValue}
+        commitRename={() => {
+          const name = renameValue.trim();
+          if (name) onRenameFolder(node.folder.id, name);
+          setRenamingId(null);
+        }}
+        cancelRename={() => setRenamingId(null)}
+      />
+      {node.children.map((child) => renderNode(child, depth + 1))}
+    </div>
+  );
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-surface">
       <nav className="flex-1 overflow-y-auto p-3">
-        <div className="mb-1 flex items-center gap-2 rounded-md bg-surface-2 px-2 py-1.5 text-sm font-medium text-foreground">
+        {/* Unorganized: siempre visible, target de drop */}
+        <div
+          ref={unorganizedDroppable.setNodeRef}
+          onClick={() => onSelectFolder(null)}
+          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition ${
+            selectedFolderId === null
+              ? "bg-surface-2 text-accent"
+              : `text-foreground hover:bg-surface-2 ${unorganizedStyle}`
+          }`}
+        >
           <Inbox className="h-4 w-4 text-accent" />
           <span>Unorganized</span>
         </div>
 
+        {/* Carpetas virtuales */}
+        <div className="mt-4 mb-1 flex items-center justify-between px-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Carpetas
+          </span>
+          <button
+            className="rounded p-1 text-muted transition hover:text-accent"
+            title="Nueva carpeta"
+            onClick={() => {
+              setCreating((c) => !c);
+              setNewName("");
+            }}
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+
+        {creating && (
+          <div className="mb-1 flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-1">
+            <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <input
+              autoFocus
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  const name = newName.trim();
+                  if (name) onCreateFolder(name, parentId);
+                  setCreating(false);
+                }
+                if (e.key === "Escape") setCreating(false);
+              }}
+              placeholder="Nombre de la carpeta"
+              className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
+            />
+            <button
+              className="rounded p-0.5 text-accent"
+              onClick={() => {
+                const name = newName.trim();
+                if (name) onCreateFolder(name, parentId);
+                setCreating(false);
+              }}
+              title="Crear"
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+            <button
+              className="rounded p-0.5 text-muted hover:text-foreground"
+              onClick={() => setCreating(false)}
+              title="Cancelar"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {folders.length === 0 && !creating ? (
+          <p className="px-1.5 py-2 text-xs leading-relaxed text-muted">
+            Crea carpetas y arrastra estrategias a ellas. Los archivos físicos nunca se mueven.
+          </p>
+        ) : (
+          <div className="space-y-0.5">{tree.map((node) => renderNode(node, 0))}</div>
+        )}
+
+        {/* Carpetas fuente */}
         <div className="mt-4 mb-1 flex items-center justify-between px-1">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">
             Carpetas fuente
@@ -67,19 +348,19 @@ export function Sidebar({ folders, onAddFolder, onScan, scanningId }: SidebarPro
           <button
             className="rounded p-1 text-muted transition hover:text-accent"
             title="Añadir carpeta SQX"
-            onClick={onAddFolder}
+            onClick={onAddSourceFolder}
           >
             <Plus className="h-4 w-4" />
           </button>
         </div>
 
-        {folders.length === 0 ? (
+        {sourceFolders.length === 0 ? (
           <p className="px-1.5 py-2 text-xs leading-relaxed text-muted">
             Sin carpetas. Añade la carpeta donde SQX genera las estrategias.
           </p>
         ) : (
           <ul className="space-y-1">
-            {folders.map((folder) => (
+            {sourceFolders.map((folder) => (
               <SourceFolderListItem
                 key={folder.id}
                 folder={folder}

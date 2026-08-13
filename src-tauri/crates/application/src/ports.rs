@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Strategy, StrategyMetadata, StrategyStatus};
+use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::Result;
 
 /// Datos de metadatos de un archivo del sistema.
@@ -20,6 +21,31 @@ pub trait StrategyRepository {
     fn insert(&mut self, strategy: &Strategy) -> Result<i64>;
     fn update(&mut self, strategy: &Strategy) -> Result<()>;
     fn list(&self, status: Option<StrategyStatus>, search: Option<&str>) -> Result<Vec<Strategy>>;
+    /// Lista estrategias con su carpeta virtual actual, filtrando por carpeta.
+    fn list_with_folder(
+        &self,
+        folder_id: Option<i64>,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>>;
+    /// Asigna la estrategia a una carpeta virtual (`None` = Unorganized).
+    fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
+}
+
+/// Estrategia con su ubicación virtual actual (DTO para la UI).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct StrategyListItem {
+    pub strategy: Strategy,
+    pub folder_id: Option<i64>,
+}
+
+/// Acceso a la persistencia de carpetas virtuales.
+pub trait VirtualFolderRepository {
+    fn insert(&mut self, folder: &VirtualFolder) -> Result<i64>;
+    fn update(&mut self, folder: &VirtualFolder) -> Result<()>;
+    fn delete(&mut self, id: i64) -> Result<()>;
+    fn list(&self) -> Result<Vec<VirtualFolder>>;
+    fn get(&self, id: i64) -> Result<Option<VirtualFolder>>;
 }
 
 /// Acceso a la persistencia de carpetas fuente.

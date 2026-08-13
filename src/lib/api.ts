@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { ScanSummary, SourceFolder, Strategy, StrategyStatus } from "../types";
+import type {
+  ScanSummary,
+  SourceFolder,
+  StrategyListItem,
+  StrategyStatus,
+  VirtualFolder,
+} from "../types";
 
 /** Invoca un comando de Tauri y desnormaliza el error a un mensaje legible. */
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -22,11 +28,30 @@ export const api = {
   scanSourceFolder: (folderId: number) =>
     call<ScanSummary>("scan_source_folder", { folderId }),
 
-  listStrategies: (opts: { status?: StrategyStatus; search?: string } = {}) =>
-    call<Strategy[]>("list_strategies", {
+  listStrategies: (opts: {
+    folderId?: number | null;
+    status?: StrategyStatus;
+    search?: string;
+  } = {}) =>
+    call<StrategyListItem[]>("list_strategies", {
+      folderId: opts.folderId ?? null,
       status: opts.status ?? null,
       search: opts.search?.length ? opts.search : null,
     }),
+
+  moveStrategyToFolder: (strategyId: number, folderId: number | null) =>
+    call<void>("move_strategy_to_folder", { strategyId, folderId }),
+
+  listVirtualFolders: () => call<VirtualFolder[]>("list_virtual_folders"),
+
+  createVirtualFolder: (name: string, parentId: number | null = null) =>
+    call<VirtualFolder>("create_virtual_folder", { name, parentId }),
+
+  renameVirtualFolder: (folderId: number, newName: string) =>
+    call<VirtualFolder>("rename_virtual_folder", { folderId, newName }),
+
+  deleteVirtualFolder: (folderId: number) =>
+    call<void>("delete_virtual_folder", { folderId }),
 
   /** Abre el diálogo nativo para elegir una carpeta física. */
   async pickFolder(): Promise<string | null> {

@@ -38,3 +38,17 @@ export interface ScanSummary {
   updated: number;
   scanned: number;
 }
+
+export interface VirtualFolder {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  sort_order: number;
+  created_at: number;
+}
+
+/** Estrategia con su ubicación virtual actual (devuelta por `list_strategies`). */
+export interface StrategyListItem {
+  strategy: Strategy;
+  folder_id: number | null;
+}

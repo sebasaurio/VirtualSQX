@@ -8,10 +8,12 @@ use std::path::Path;
 use serde::Serialize;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{FileHash, Strategy, StrategyStatus};
+use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    FileSystemPort, HasherPort, SourceFolderRepository, SqxParser, StrategyRepository,
+    FileSystemPort, HasherPort, SourceFolderRepository, SqxParser, StrategyListItem,
+    StrategyRepository, VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -142,6 +144,81 @@ pub fn list_strategies<R: StrategyRepository>(
     repo.list(status, search)
 }
 
+/// Lista estrategias con su carpeta virtual, opcionalmente filtrando.
+pub fn list_strategy_items<R: StrategyRepository>(
+    repo: &R,
+    folder_id: Option<i64>,
+    status: Option<StrategyStatus>,
+    search: Option<&str>,
+) -> Result<Vec<StrategyListItem>> {
+    repo.list_with_folder(folder_id, status, search)
+}
+
+// ---------------------------------------------------------------------------
+// Carpetas virtuales
+// ---------------------------------------------------------------------------
+
+/// Crea una carpeta virtual (no corresponde a ninguna carpeta física).
+pub fn create_virtual_folder<R: VirtualFolderRepository>(
+    repo: &mut R,
+    name: &str,
+    parent_id: Option<i64>,
+) -> Result<VirtualFolder> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Message("folder name cannot be empty".to_string()));
+    }
+    let folder = VirtualFolder {
+        id: 0,
+        name: name.to_string(),
+        parent_id,
+        sort_order: 0,
+        created_at: now_unix(),
+    };
+    let id = repo.insert(&folder)?;
+    Ok(VirtualFolder { id, ..folder })
+}
+
+/// Renombra una carpeta virtual.
+pub fn rename_virtual_folder<R: VirtualFolderRepository>(
+    repo: &mut R,
+    id: i64,
+    new_name: &str,
+) -> Result<VirtualFolder> {
+    let name = new_name.trim();
+    if name.is_empty() {
+        return Err(Error::Message("folder name cannot be empty".to_string()));
+    }
+    let mut folder = repo
+        .get(id)?
+        .ok_or_else(|| Error::Message(format!("virtual folder {id} not found")))?;
+    folder.name = name.to_string();
+    repo.update(&folder)?;
+    Ok(folder)
+}
+
+/// Elimina una carpeta virtual. Las estrategias asignadas vuelven a
+/// estar "Unorganized"; el archivo físico jamás se toca.
+pub fn delete_virtual_folder<R: VirtualFolderRepository>(repo: &mut R, id: i64) -> Result<()> {
+    repo.delete(id)?;
+    Ok(())
+}
+
+/// Lista todas las carpetas virtuales (planas; la UI construye el árbol).
+pub fn list_virtual_folders<R: VirtualFolderRepository>(repo: &R) -> Result<Vec<VirtualFolder>> {
+    repo.list()
+}
+
+/// Mueve una estrategia a una carpeta virtual (`None` = Unorganized).
+/// Solo se modifica la relación `strategy_folders`; jamás `file_path`.
+pub fn move_strategy_to_folder<R: StrategyRepository>(
+    repo: &mut R,
+    strategy_id: i64,
+    folder_id: Option<i64>,
+) -> Result<()> {
+    repo.set_folder(strategy_id, folder_id)
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -154,11 +231,13 @@ pub fn now_unix() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::path::PathBuf;
 
     struct MemStrategyRepo {
         items: Vec<Strategy>,
         next_id: i64,
+        folder_of: HashMap<i64, Option<i64>>,
     }
 
     impl MemStrategyRepo {
@@ -166,6 +245,7 @@ mod tests {
             Self {
                 items: Vec::new(),
                 next_id: 1,
+                folder_of: HashMap::new(),
             }
         }
     }
@@ -209,6 +289,36 @@ mod tests {
                     ok_status && ok_search
                 })
                 .collect())
+        }
+        fn list_with_folder(
+            &self,
+            folder_id: Option<i64>,
+            status: Option<StrategyStatus>,
+            search: Option<&str>,
+        ) -> Result<Vec<StrategyListItem>> {
+            Ok(self
+                .items
+                .iter()
+                .filter(|s| {
+                    let ok_folder = folder_id.is_none_or(|fid| {
+                        self.folder_of.get(&s.id).copied().flatten() == Some(fid)
+                    });
+                    let ok_status = status.is_none_or(|st| s.status == st);
+                    let ok_search = search.is_none_or(|q| {
+                        s.display_name.to_lowercase().contains(&q.to_lowercase())
+                            || s.file_name.to_lowercase().contains(&q.to_lowercase())
+                    });
+                    ok_folder && ok_status && ok_search
+                })
+                .map(|s| StrategyListItem {
+                    strategy: s.clone(),
+                    folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                })
+                .collect())
+        }
+        fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()> {
+            self.folder_of.insert(strategy_id, folder_id);
+            Ok(())
         }
     }
 

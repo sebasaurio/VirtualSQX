@@ -1,3 +1,4 @@
+import { DndContext } from "@dnd-kit/core";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Strategy } from "../../types";
@@ -20,8 +21,15 @@ const base: Strategy = {
 };
 
 describe("StrategyCard", () => {
+  const renderCard = (strategy: Strategy) =>
+    render(
+      <DndContext>
+        <StrategyCard strategy={strategy} />
+      </DndContext>,
+    );
+
   it("muestra nombre, metadatos y estado", () => {
-    render(<StrategyCard strategy={base} />);
+    renderCard(base);
 
     expect(screen.getByText("Strategy 001")).toBeInTheDocument();
     expect(screen.getByText("XAUUSD · H4 · Long")).toBeInTheDocument();
@@ -30,16 +38,12 @@ describe("StrategyCard", () => {
   });
 
   it("muestra tamaño en formato legible", () => {
-    render(<StrategyCard strategy={base} />);
+    renderCard(base);
     expect(screen.getByText("2.0 KB")).toBeInTheDocument();
   });
 
   it("oculta la línea de metadatos cuando no hay symbol/timeframe/direction", () => {
-    render(
-      <StrategyCard
-        strategy={{ ...base, symbol: null, timeframe: null, direction: null }}
-      />,
-    );
+    renderCard({ ...base, symbol: null, timeframe: null, direction: null });
     expect(screen.queryByText(/· H4/)).not.toBeInTheDocument();
   });
 });

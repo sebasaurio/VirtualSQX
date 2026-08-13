@@ -5,13 +5,14 @@ mod logger;
 
 use std::sync::Mutex;
 
-use sqx_application::ports::SourceFolderRepository;
+use sqx_application::ports::{SourceFolderRepository, StrategyListItem};
 use sqx_application::use_cases::{self, ScanSummary};
 use sqx_domain::source_folder::SourceFolder;
-use sqx_domain::strategy::{Strategy, StrategyStatus};
+use sqx_domain::strategy::StrategyStatus;
+use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
     Sha256Hasher, SqliteSourceFolderRepository, SqliteStore, SqliteStrategyRepository,
-    SqxParserImpl, WindowsFileSystem,
+    SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
 };
 use sqx_shared::Result;
 use tauri::State;
@@ -63,17 +64,70 @@ fn scan_source_folder(state: State<'_, AppState>, folder_id: i64) -> Result<Scan
     Ok(summary)
 }
 
-/// Lista estrategias, opcionalmente filtradas por estado y búsqueda.
+/// Lista estrategias con su carpeta virtual, opcionalmente filtrando.
 #[tauri::command]
 fn list_strategies(
     state: State<'_, AppState>,
+    folder_id: Option<i64>,
     status: Option<String>,
     search: Option<String>,
-) -> Result<Vec<Strategy>> {
+) -> Result<Vec<StrategyListItem>> {
     let mut store = state.store.lock().unwrap();
     let repo = SqliteStrategyRepository::new(store.conn());
     let parsed_status = status.as_deref().and_then(parse_status_from_str);
-    use_cases::list_strategies(&repo, parsed_status, search.as_deref())
+    use_cases::list_strategy_items(&repo, folder_id, parsed_status, search.as_deref())
+}
+
+/// Mueve una estrategia a una carpeta virtual (o a Unorganized con `None`).
+#[tauri::command]
+fn move_strategy_to_folder(
+    state: State<'_, AppState>,
+    strategy_id: i64,
+    folder_id: Option<i64>,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::move_strategy_to_folder(&mut repo, strategy_id, folder_id)
+}
+
+/// Crea una carpeta virtual.
+#[tauri::command]
+fn create_virtual_folder(
+    state: State<'_, AppState>,
+    name: String,
+    parent_id: Option<i64>,
+) -> Result<VirtualFolder> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+    use_cases::create_virtual_folder(&mut repo, &name, parent_id)
+}
+
+/// Renombra una carpeta virtual.
+#[tauri::command]
+fn rename_virtual_folder(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    new_name: String,
+) -> Result<VirtualFolder> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+    use_cases::rename_virtual_folder(&mut repo, folder_id, &new_name)
+}
+
+/// Elimina una carpeta virtual (las estrategias vuelven a Unorganized).
+#[tauri::command]
+fn delete_virtual_folder(state: State<'_, AppState>, folder_id: i64) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+    use_cases::delete_virtual_folder(&mut repo, folder_id)
+}
+
+/// Lista todas las carpetas virtuales.
+#[tauri::command]
+fn list_virtual_folders(state: State<'_, AppState>) -> Result<Vec<VirtualFolder>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteVirtualFolderRepository::new(store.conn());
+    use_cases::list_virtual_folders(&repo)
 }
 
 fn parse_status_from_str(raw: &str) -> Option<StrategyStatus> {
@@ -112,6 +166,11 @@ pub fn run() {
             add_source_folder,
             scan_source_folder,
             list_strategies,
+            move_strategy_to_folder,
+            create_virtual_folder,
+            rename_virtual_folder,
+            delete_virtual_folder,
+            list_virtual_folders,
             app_data_path
         ])
         .run(tauri::generate_context!())
