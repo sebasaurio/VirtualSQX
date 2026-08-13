@@ -84,6 +84,9 @@ export const api = {
   renameVirtualFolder: (folderId: number, newName: string) =>
     call<VirtualFolder>("rename_virtual_folder", { folderId, newName }),
 
+  moveVirtualFolder: (folderId: number, direction: -1 | 1) =>
+    call<void>("move_virtual_folder", { folderId, direction }),
+
   deleteVirtualFolder: (folderId: number) =>
     call<void>("delete_virtual_folder", { folderId }),
 
@@ -94,6 +97,9 @@ export const api = {
 
   renameCollection: (collectionId: number, name: string) =>
     call<Collection>("rename_collection", { collectionId, name }),
+
+  moveCollection: (collectionId: number, direction: -1 | 1) =>
+    call<void>("move_collection", { collectionId, direction }),
 
   deleteCollection: (collectionId: number) =>
     call<void>("delete_collection", { collectionId }),

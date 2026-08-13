@@ -316,6 +316,14 @@ fn delete_virtual_folder(state: State<'_, AppState>, folder_id: i64) -> Result<(
     use_cases::delete_virtual_folder(&mut repo, folder_id)
 }
 
+/// Mueve una carpeta virtual una posición arriba (`direction = -1`) o abajo (`1`).
+#[tauri::command]
+fn move_virtual_folder(state: State<'_, AppState>, folder_id: i64, direction: i8) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+    use_cases::move_virtual_folder(&mut repo, folder_id, direction)
+}
+
 /// Lista todas las carpetas virtuales.
 #[tauri::command]
 fn list_virtual_folders(state: State<'_, AppState>) -> Result<Vec<VirtualFolder>> {
@@ -354,6 +362,14 @@ fn rename_collection(
     let mut store = state.store.lock().unwrap();
     let mut repo = SqliteCollectionRepository::new(store.conn());
     use_cases::rename_collection(&mut repo, collection_id, &name)
+}
+
+/// Mueve una colección una posición arriba (`direction = -1`) o abajo (`1`).
+#[tauri::command]
+fn move_collection(state: State<'_, AppState>, collection_id: i64, direction: i8) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::move_collection(&mut repo, collection_id, direction)
 }
 
 /// Elimina una colección (no toca las estrategias).
@@ -535,11 +551,13 @@ pub fn run() {
             create_virtual_folder,
             rename_virtual_folder,
             delete_virtual_folder,
+            move_virtual_folder,
             list_virtual_folders,
             list_collections,
             create_collection,
             rename_collection,
             delete_collection,
+            move_collection,
             add_strategy_to_collection,
             remove_strategy_from_collection,
             list_collection_strategies,

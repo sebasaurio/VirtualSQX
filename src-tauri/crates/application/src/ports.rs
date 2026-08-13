@@ -105,6 +105,8 @@ pub trait VirtualFolderRepository {
     fn delete(&mut self, id: i64) -> Result<()>;
     fn list(&self) -> Result<Vec<VirtualFolder>>;
     fn get(&self, id: i64) -> Result<Option<VirtualFolder>>;
+    /// Mueve la carpeta una posición arriba (`direction = -1`) o abajo (`1`) entre sus hermanas.
+    fn reorder(&mut self, id: i64, direction: i8) -> Result<()>;
 }
 
 /// Acceso a la persistencia de colecciones y sus estrategias.
@@ -116,6 +118,8 @@ pub trait CollectionRepository {
     fn get(&self, id: i64) -> Result<Option<Collection>>;
     fn add_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()>;
     fn remove_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()>;
+    /// Mueve la colección una posición arriba (`direction = -1`) o abajo (`1`).
+    fn reorder(&mut self, id: i64, direction: i8) -> Result<()>;
 }
 
 /// Acceso a la persistencia de tags y su asignación a estrategias.

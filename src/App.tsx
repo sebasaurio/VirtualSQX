@@ -383,6 +383,9 @@ export default function App() {
                 invalidateAll();
               })
             }
+            onMoveFolder={(folderId, direction) =>
+              api.moveVirtualFolder(folderId, direction).then(() => invalidateAll())
+            }
             onCreateCollection={(name) => api.createCollection(name).then(() => invalidateAll())}
             onRenameCollection={(collectionId, name) =>
               api.renameCollection(collectionId, name).then(() => invalidateAll())
@@ -392,6 +395,9 @@ export default function App() {
                 if (useUiStore.getState().collectionId === collectionId) setCollectionId(null);
                 invalidateAll();
               })
+            }
+            onMoveCollection={(collectionId, direction) =>
+              api.moveCollection(collectionId, direction).then(() => invalidateAll())
             }
             onDeleteTag={(tagId) => deleteTagMutation.mutate(tagId)}
             onAddSourceFolder={addFolderMutation.mutateAsync}

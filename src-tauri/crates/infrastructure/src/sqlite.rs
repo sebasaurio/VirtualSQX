@@ -600,14 +600,23 @@ fn row_to_virtual_folder(row: &rusqlite::Row<'_>) -> rusqlite::Result<VirtualFol
     })
 }
 
+fn select_folder_siblings(conn: &Connection, parent_id: Option<i64>) -> Result<Vec<VirtualFolder>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, parent_id, sort_order, created_at FROM virtual_folders
+         WHERE parent_id IS ?1 ORDER BY sort_order, id",
+    )?;
+    let rows = stmt.query_map([parent_id], row_to_virtual_folder)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))
+}
+
 impl VirtualFolderRepository for SqliteVirtualFolderRepository<'_> {
     fn insert(&mut self, folder: &VirtualFolder) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO virtual_folders (name, parent_id, sort_order, created_at) VALUES (?1,?2,?3,?4)",
+            "INSERT INTO virtual_folders (name, parent_id, sort_order, created_at) VALUES (?1,?2,COALESCE((SELECT MAX(sort_order)+1 FROM virtual_folders WHERE parent_id IS ?2),0),?3)",
             rusqlite::params![
                 folder.name,
                 folder.parent_id,
-                folder.sort_order,
                 folder.created_at,
             ],
         )?;
@@ -645,6 +654,34 @@ impl VirtualFolderRepository for SqliteVirtualFolderRepository<'_> {
         let mut rows = stmt.query_map([id], row_to_virtual_folder)?;
         Ok(rows.next().transpose()?)
     }
+
+    fn reorder(&mut self, id: i64, direction: i8) -> Result<()> {
+        let target = self
+            .get(id)?
+            .ok_or_else(|| sqx_shared::Error::Message(format!("folder {id} not found")))?;
+        let siblings = select_folder_siblings(self.conn, target.parent_id)?;
+        let idx = siblings
+            .iter()
+            .position(|f| f.id == id)
+            .ok_or_else(|| sqx_shared::Error::Message(format!("folder {id} not found")))?;
+        let other = (idx as i8 + direction) as usize;
+        if other >= siblings.len() {
+            return Ok(());
+        }
+        let (a, a_order) = (siblings[idx].id, siblings[idx].sort_order);
+        let (b, b_order) = (siblings[other].id, siblings[other].sort_order);
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE virtual_folders SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![b_order, a],
+        )?;
+        tx.execute(
+            "UPDATE virtual_folders SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![a_order, b],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -671,14 +708,22 @@ fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection> {
     })
 }
 
+fn select_all_collections(conn: &Connection) -> Result<Vec<Collection>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, icon, sort_order, created_at FROM collections ORDER BY sort_order, id",
+    )?;
+    let rows = stmt.query_map([], row_to_collection)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))
+}
+
 impl CollectionRepository for SqliteCollectionRepository<'_> {
     fn insert(&mut self, collection: &Collection) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO collections (name, icon, sort_order, created_at) VALUES (?1,?2,?3,?4)",
+            "INSERT INTO collections (name, icon, sort_order, created_at) VALUES (?1,?2,COALESCE((SELECT MAX(sort_order)+1 FROM collections),0),?3)",
             rusqlite::params![
                 collection.name,
                 collection.icon,
-                collection.sort_order,
                 collection.created_at,
             ],
         )?;
@@ -720,6 +765,33 @@ impl CollectionRepository for SqliteCollectionRepository<'_> {
         )?;
         let mut rows = stmt.query_map([id], row_to_collection)?;
         Ok(rows.next().transpose()?)
+    }
+
+    fn reorder(&mut self, id: i64, direction: i8) -> Result<()> {
+        self.get(id)?
+            .ok_or_else(|| sqx_shared::Error::Message(format!("collection {id} not found")))?;
+        let all = select_all_collections(self.conn)?;
+        let idx = all
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| sqx_shared::Error::Message(format!("collection {id} not found")))?;
+        let other = (idx as i8 + direction) as usize;
+        if other >= all.len() {
+            return Ok(());
+        }
+        let (a, a_order) = (all[idx].id, all[idx].sort_order);
+        let (b, b_order) = (all[other].id, all[other].sort_order);
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE collections SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![b_order, a],
+        )?;
+        tx.execute(
+            "UPDATE collections SET sort_order = ?1 WHERE id = ?2",
+            rusqlite::params![a_order, b],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn add_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()> {
@@ -1090,6 +1162,93 @@ mod tests {
         )
         .unwrap();
         assert_eq!(items[0].strategy.notes, "  probar en EURUSD  ");
+    }
+
+    #[test]
+    fn reorder_folders_and_collections() {
+        use sqx_application::use_cases::{
+            create_collection, create_virtual_folder, list_collections, list_virtual_folders,
+            move_collection, move_virtual_folder,
+        };
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let f1 = {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            create_virtual_folder(&mut repo, "B", None).unwrap()
+        };
+        {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            create_virtual_folder(&mut repo, "C", None).unwrap();
+        }
+        let f3 = {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            create_virtual_folder(&mut repo, "A", None).unwrap()
+        };
+        assert_eq!(
+            list_virtual_folders(&SqliteVirtualFolderRepository::new(store.conn()))
+                .unwrap()
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["B", "C", "A"]
+        );
+        {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            move_virtual_folder(&mut repo, f1.id, 1).unwrap();
+        }
+        assert_eq!(
+            list_virtual_folders(&SqliteVirtualFolderRepository::new(store.conn()))
+                .unwrap()
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["C", "B", "A"]
+        );
+        {
+            let mut repo = SqliteVirtualFolderRepository::new(store.conn());
+            move_virtual_folder(&mut repo, f3.id, -1).unwrap();
+        }
+        assert_eq!(
+            list_virtual_folders(&SqliteVirtualFolderRepository::new(store.conn()))
+                .unwrap()
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["C", "A", "B"]
+        );
+
+        let c1 = {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            create_collection(&mut repo, "Col A", None).unwrap()
+        };
+        let c2 = {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            create_collection(&mut repo, "Col B", None).unwrap()
+        };
+        {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            move_collection(&mut repo, c2.id, -1).unwrap();
+        }
+        assert_eq!(
+            list_collections(&SqliteCollectionRepository::new(store.conn()))
+                .unwrap()
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Col B", "Col A"]
+        );
+        // Fuera de rango no falla.
+        {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            move_collection(&mut repo, c1.id, 1).unwrap();
+        }
+        assert_eq!(
+            list_collections(&SqliteCollectionRepository::new(store.conn()))
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]

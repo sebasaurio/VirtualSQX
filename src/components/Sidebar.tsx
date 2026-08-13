@@ -3,6 +3,8 @@ import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
@@ -57,6 +59,7 @@ interface VirtualFolderRowProps {
   setRenameValue: (v: string) => void;
   commitRename: () => void;
   cancelRename: () => void;
+  onMove: (direction: -1 | 1) => void;
 }
 
 function VirtualFolderRow({
@@ -66,6 +69,7 @@ function VirtualFolderRow({
   onSelect,
   onRename,
   onDelete,
+  onMove,
   renaming,
   renameValue,
   setRenameValue,
@@ -121,6 +125,26 @@ function VirtualFolderRow({
       <FolderIcon className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-accent" : "text-muted"}`} />
       <span className="min-w-0 flex-1 truncate">{folder.name}</span>
       <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-accent"
+          title="Subir"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMove(-1);
+          }}
+        >
+          <ChevronUp className="h-3 w-3" />
+        </button>
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-accent"
+          title="Bajar"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMove(1);
+          }}
+        >
+          <ChevronDown className="h-3 w-3" />
+        </button>
         <button
           className="rounded p-0.5 text-muted transition hover:text-accent"
           title="Renombrar"
@@ -208,6 +232,7 @@ interface CollectionRowProps {
   onSelect: () => void;
   onRename: (newName: string) => void;
   onDelete: () => void;
+  onMove: (direction: -1 | 1) => void;
   renaming: boolean;
   renameValue: string;
   setRenameValue: (v: string) => void;
@@ -221,6 +246,7 @@ function CollectionRow({
   onSelect,
   onRename,
   onDelete,
+  onMove,
   renaming,
   renameValue,
   setRenameValue,
@@ -280,6 +306,26 @@ function CollectionRow({
       <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
         <button
           className="rounded p-0.5 text-muted transition hover:text-accent"
+          title="Subir"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMove(-1);
+          }}
+        >
+          <ChevronUp className="h-3 w-3" />
+        </button>
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-accent"
+          title="Bajar"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMove(1);
+          }}
+        >
+          <ChevronDown className="h-3 w-3" />
+        </button>
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-accent"
           title="Renombrar"
           onClick={(e) => {
             e.stopPropagation();
@@ -325,9 +371,11 @@ interface SidebarProps {
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
+  onMoveFolder: (folderId: number, direction: -1 | 1) => void;
   onCreateCollection: (name: string) => Promise<unknown>;
   onRenameCollection: (collectionId: number, newName: string) => Promise<unknown>;
   onDeleteCollection: (collectionId: number) => Promise<unknown>;
+  onMoveCollection: (collectionId: number, direction: -1 | 1) => void;
   onDeleteTag: (tagId: number) => void;
   onAddSourceFolder: () => Promise<unknown>;
   onScan: (id: number) => void;
@@ -363,9 +411,11 @@ export function Sidebar({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  onMoveFolder,
   onCreateCollection,
   onRenameCollection,
   onDeleteCollection,
+  onMoveCollection,
   onDeleteTag,
   onAddSourceFolder,
   onScan,
@@ -423,6 +473,7 @@ export function Sidebar({
             onDeleteFolder(node.folder.id);
           }
         }}
+        onMove={(direction) => onMoveFolder(node.folder.id, direction)}
         renaming={renamingId === node.folder.id}
         renameValue={renameValue}
         setRenameValue={setRenameValue}
@@ -610,6 +661,7 @@ export function Sidebar({
                     onDeleteCollection(collection.id);
                   }
                 }}
+                onMove={(direction) => onMoveCollection(collection.id, direction)}
                 renaming={renamingCollectionId === collection.id}
                 renameValue={renameValue}
                 setRenameValue={setRenameValue}

@@ -182,6 +182,15 @@ pub fn create_virtual_folder<R: VirtualFolderRepository>(
     Ok(VirtualFolder { id, ..folder })
 }
 
+/// Mueve una carpeta virtual una posición arriba (`-1`) o abajo (`1`).
+pub fn move_virtual_folder<R: VirtualFolderRepository>(
+    repo: &mut R,
+    id: i64,
+    direction: i8,
+) -> Result<()> {
+    repo.reorder(id, direction)
+}
+
 /// Renombra una carpeta virtual.
 pub fn rename_virtual_folder<R: VirtualFolderRepository>(
     repo: &mut R,
@@ -283,6 +292,15 @@ pub fn create_collection<C: CollectionRepository>(
     };
     let id = repo.insert(&collection)?;
     Ok(Collection { id, ..collection })
+}
+
+/// Mueve una colección una posición arriba (`-1`) o abajo (`1`).
+pub fn move_collection<C: CollectionRepository>(
+    repo: &mut C,
+    id: i64,
+    direction: i8,
+) -> Result<()> {
+    repo.reorder(id, direction)
 }
 
 /// Renombra una colección.
@@ -714,6 +732,19 @@ mod tests {
             if let Some(members) = self.membership.get_mut(&collection_id) {
                 members.retain(|id| *id != strategy_id);
             }
+            Ok(())
+        }
+        fn reorder(&mut self, id: i64, direction: i8) -> Result<()> {
+            let idx = self
+                .collections
+                .iter()
+                .position(|c| c.id == id)
+                .ok_or_else(|| Error::Message(format!("collection {id} not found")))?;
+            let other = (idx as i8 + direction) as usize;
+            if other >= self.collections.len() {
+                return Ok(());
+            }
+            self.collections.swap(idx, other);
             Ok(())
         }
     }
