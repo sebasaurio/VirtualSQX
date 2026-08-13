@@ -55,8 +55,14 @@ export interface Collection {
   created_at: number;
 }
 
-/** Estrategia con su ubicación virtual actual (devuelta por `list_strategies`). */
+export interface Tag {
+  id: number;
+  name: string;
+}
+
+/** Estrategia con su ubicación virtual y tags (devuelta por `list_strategies`). */
 export interface StrategyListItem {
   strategy: Strategy;
   folder_id: number | null;
+  tags: string[];
 }

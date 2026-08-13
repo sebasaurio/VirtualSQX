@@ -15,6 +15,7 @@ import type {
   Strategy,
   StrategyListItem,
   StrategyStatus,
+  Tag,
   VirtualFolder,
 } from "./types";
 
@@ -23,8 +24,10 @@ export default function App() {
   const search = useUiStore((s) => s.search);
   const folderId = useUiStore((s) => s.folderId);
   const collectionId = useUiStore((s) => s.collectionId);
+  const tagId = useUiStore((s) => s.tagId);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
+  const setTagId = useUiStore((s) => s.setTagId);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
@@ -46,12 +49,19 @@ export default function App() {
     queryFn: api.listCollections,
   });
 
+  const tagsQuery = useQuery({
+    queryKey: ["tags"],
+    queryFn: api.listTags,
+  });
+
   const strategiesQuery = useQuery({
-    queryKey: ["strategies", collectionId, folderId, debouncedSearch],
-    queryFn: () =>
-      collectionId != null
-        ? api.listCollectionStrategies(collectionId, { search: debouncedSearch })
-        : api.listStrategies({ folderId, search: debouncedSearch }),
+    queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch],
+    queryFn: () => {
+      if (tagId != null) return api.listTagStrategies(tagId, { search: debouncedSearch });
+      if (collectionId != null)
+        return api.listCollectionStrategies(collectionId, { search: debouncedSearch });
+      return api.listStrategies({ folderId, search: debouncedSearch });
+    },
   });
 
   const invalidateAll = () => {
@@ -59,6 +69,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["virtual_folders"] });
     queryClient.invalidateQueries({ queryKey: ["source_folders"] });
     queryClient.invalidateQueries({ queryKey: ["collections"] });
+    queryClient.invalidateQueries({ queryKey: ["tags"] });
   };
 
   const addFolderMutation = useMutation({
@@ -109,6 +120,27 @@ export default function App() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["strategies"] }),
   });
 
+  const addTagMutation = useMutation({
+    mutationFn: ({ strategyId, name }: { strategyId: number; name: string }) =>
+      api.addTagToStrategy(strategyId, name),
+    onSuccess: invalidateAll,
+  });
+
+  const removeTagMutation = useMutation({
+    mutationFn: ({ strategyId, name }: { strategyId: number; name: string }) =>
+      api.removeTagFromStrategy(strategyId, name),
+    onSuccess: invalidateAll,
+  });
+
+  const deleteTagMutation = useMutation({
+    mutationFn: (tagId: number) => api.deleteTag(tagId),
+    onSuccess: () => {
+      const state = useUiStore.getState();
+      if (state.tagId === tagId) setTagId(null);
+      invalidateAll();
+    },
+  });
+
   const handleDragStart = (event: DragStartEvent) => {
     const strategy = event.active.data.current?.strategy as Strategy | undefined;
     setActiveDrag(strategy ?? null);
@@ -132,13 +164,17 @@ export default function App() {
 
   const folders: VirtualFolder[] = virtualFoldersQuery.data ?? [];
   const collections: Collection[] = collectionsQuery.data ?? [];
+  const tags: Tag[] = tagsQuery.data ?? [];
   const folderName = useMemo(() => {
+    if (tagId != null) {
+      return `#${tags.find((t) => t.id === tagId)?.name ?? "tag"}`;
+    }
     if (collectionId != null) {
       return collections.find((c) => c.id === collectionId)?.name ?? "Colección";
     }
     if (folderId === null) return "Unorganized";
     return folders.find((f) => f.id === folderId)?.name ?? "Carpeta";
-  }, [folders, collections, folderId, collectionId]);
+  }, [folders, collections, tags, folderId, collectionId, tagId]);
 
   const items: StrategyListItem[] = strategiesQuery.data ?? [];
 
@@ -163,11 +199,14 @@ export default function App() {
           <Sidebar
             folders={folders}
             collections={collections}
+            tags={tags}
             sourceFolders={sourceFoldersQuery.data ?? []}
             selectedFolderId={folderId}
             selectedCollectionId={collectionId}
+            selectedTagId={tagId}
             onSelectFolder={setFolderId}
             onSelectCollection={setCollectionId}
+            onSelectTag={setTagId}
             onCreateFolder={(name, parentId) =>
               api.createVirtualFolder(name, parentId).then(() => invalidateAll())
             }
@@ -190,6 +229,7 @@ export default function App() {
                 invalidateAll();
               })
             }
+            onDeleteTag={(tagId) => deleteTagMutation.mutate(tagId)}
             onAddSourceFolder={addFolderMutation.mutateAsync}
             onScan={scanMutation.mutate}
             scanningId={scanningId}
@@ -214,6 +254,7 @@ export default function App() {
             </header>
             <StrategyList
               items={items}
+              tags={tags}
               isLoading={strategiesQuery.isLoading}
               search={debouncedSearch}
               onSetStatus={(strategyId, status) =>
@@ -225,6 +266,10 @@ export default function App() {
                       removeFromCollectionMutation.mutate({ collectionId, strategyId })
                   : undefined
               }
+              onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
+              onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
+              onOpenFile={(filePath) => api.openStrategyFile(filePath)}
+              onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
             />
           </main>
         </div>
@@ -232,7 +277,7 @@ export default function App() {
       <DragOverlay dropAnimation={null}>
         {activeDrag ? (
           <div className="opacity-80">
-            <StrategyCard strategy={activeDrag} />
+            <StrategyCard strategy={activeDrag} tags={[]} allTags={tags} />
           </div>
         ) : null}
       </DragOverlay>

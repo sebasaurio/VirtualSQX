@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Strategy, StrategyMetadata, StrategyStatus};
+use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::Result;
 
@@ -36,17 +37,25 @@ pub trait StrategyRepository {
         status: Option<StrategyStatus>,
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>>;
+    /// Lista estrategias (con su carpeta virtual) que llevan un tag.
+    fn list_by_tag(
+        &self,
+        tag_id: i64,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>>;
     /// Asigna la estrategia a una carpeta virtual (`None` = Unorganized).
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
     /// Actualiza el estado definido por el usuario.
     fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()>;
 }
 
-/// Estrategia con su ubicación virtual actual (DTO para la UI).
+/// Estrategia con su ubicación virtual y tags (DTO para la UI).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct StrategyListItem {
     pub strategy: Strategy,
     pub folder_id: Option<i64>,
+    pub tags: Vec<String>,
 }
 
 /// Acceso a la persistencia de carpetas virtuales.
@@ -67,6 +76,17 @@ pub trait CollectionRepository {
     fn get(&self, id: i64) -> Result<Option<Collection>>;
     fn add_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()>;
     fn remove_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()>;
+}
+
+/// Acceso a la persistencia de tags y su asignación a estrategias.
+pub trait TagRepository {
+    fn insert(&mut self, tag: &Tag) -> Result<i64>;
+    fn find_by_name(&self, name: &str) -> Result<Option<Tag>>;
+    fn list(&self) -> Result<Vec<Tag>>;
+    fn delete(&mut self, id: i64) -> Result<()>;
+    fn add_to_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()>;
+    fn remove_from_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()>;
+    fn for_strategy(&self, strategy_id: i64) -> Result<Vec<Tag>>;
 }
 
 /// Acceso a la persistencia de carpetas fuente.

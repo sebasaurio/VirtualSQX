@@ -25,7 +25,7 @@ describe("StrategyCard", () => {
   const renderCard = (strategy: Strategy) =>
     render(
       <DndContext>
-        <StrategyCard strategy={strategy} />
+        <StrategyCard strategy={strategy} tags={[]} allTags={[]} />
       </DndContext>,
     );
 
@@ -48,12 +48,22 @@ describe("StrategyCard", () => {
     expect(screen.queryByText(/· H4/)).not.toBeInTheDocument();
   });
 
+  it("muestra los tags de la estrategia", () => {
+    render(
+      <DndContext>
+        <StrategyCard strategy={base} tags={["martingale", "grid"]} allTags={[]} />
+      </DndContext>,
+    );
+    expect(screen.getByText("#martingale")).toBeInTheDocument();
+    expect(screen.getByText("#grid")).toBeInTheDocument();
+  });
+
   it("cambia de estado desde el dropdown", async () => {
     const user = userEvent.setup();
     const onSetStatus = vi.fn();
     render(
       <DndContext>
-        <StrategyCard strategy={base} onSetStatus={onSetStatus} />
+        <StrategyCard strategy={base} tags={[]} allTags={[]} onSetStatus={onSetStatus} />
       </DndContext>,
     );
 

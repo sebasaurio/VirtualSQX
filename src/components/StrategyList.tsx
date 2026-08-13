@@ -1,21 +1,31 @@
 import { Inbox } from "lucide-react";
-import type { StrategyListItem, StrategyStatus } from "../types";
+import type { StrategyListItem, StrategyStatus, Tag } from "../types";
 import { StrategyCard } from "./StrategyCard";
 
 interface StrategyListProps {
   items: StrategyListItem[];
+  tags: Tag[];
   isLoading: boolean;
   search: string;
   onSetStatus?: (strategyId: number, status: StrategyStatus) => void;
   onRemoveFromCollection?: (strategyId: number) => void;
+  onAddTag?: (strategyId: number, name: string) => void;
+  onRemoveTag?: (strategyId: number, name: string) => void;
+  onOpenFile?: (filePath: string) => void;
+  onRevealFile?: (filePath: string) => void;
 }
 
 export function StrategyList({
   items,
+  tags,
   isLoading,
   search,
   onSetStatus,
   onRemoveFromCollection,
+  onAddTag,
+  onRemoveTag,
+  onOpenFile,
+  onRevealFile,
 }: StrategyListProps) {
   if (isLoading) {
     return <p className="px-1 py-6 text-sm text-muted">Cargando biblioteca…</p>;
@@ -40,6 +50,8 @@ export function StrategyList({
         <StrategyCard
           key={item.strategy.id}
           strategy={item.strategy}
+          tags={item.tags}
+          allTags={tags}
           onSetStatus={
             onSetStatus
               ? (status) => onSetStatus(item.strategy.id, status)
@@ -50,6 +62,10 @@ export function StrategyList({
               ? () => onRemoveFromCollection(item.strategy.id)
               : undefined
           }
+          onAddTag={onAddTag ? (name) => onAddTag(item.strategy.id, name) : undefined}
+          onRemoveTag={onRemoveTag ? (name) => onRemoveTag(item.strategy.id, name) : undefined}
+          onOpenFile={onOpenFile ? () => onOpenFile(item.strategy.file_path) : undefined}
+          onRevealFile={onRevealFile ? () => onRevealFile(item.strategy.file_path) : undefined}
         />
       ))}
     </div>

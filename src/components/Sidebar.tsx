@@ -10,10 +10,11 @@ import {
   Plus,
   RefreshCw,
   Star,
+  Tag as TagIcon,
   Trash2,
   X,
 } from "lucide-react";
-import type { Collection, SourceFolder, VirtualFolder } from "../types";
+import type { Collection, SourceFolder, Tag, VirtualFolder } from "../types";
 
 function formatRelative(ts: number | null): string {
   if (!ts) return "nunca";
@@ -284,17 +285,21 @@ function CollectionRow({
 interface SidebarProps {
   folders: VirtualFolder[];
   collections: Collection[];
+  tags: Tag[];
   sourceFolders: SourceFolder[];
   selectedFolderId: number | null;
   selectedCollectionId: number | null;
+  selectedTagId: number | null;
   onSelectFolder: (id: number | null) => void;
   onSelectCollection: (id: number | null) => void;
+  onSelectTag: (id: number | null) => void;
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
   onCreateCollection: (name: string) => Promise<unknown>;
   onRenameCollection: (collectionId: number, newName: string) => Promise<unknown>;
   onDeleteCollection: (collectionId: number) => Promise<unknown>;
+  onDeleteTag: (tagId: number) => void;
   onAddSourceFolder: () => Promise<unknown>;
   onScan: (id: number) => void;
   scanningId: number | null;
@@ -308,17 +313,21 @@ interface TreeNode {
 export function Sidebar({
   folders,
   collections,
+  tags,
   sourceFolders,
   selectedFolderId,
   selectedCollectionId,
+  selectedTagId,
   onSelectFolder,
   onSelectCollection,
+  onSelectTag,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
   onCreateCollection,
   onRenameCollection,
   onDeleteCollection,
+  onDeleteTag,
   onAddSourceFolder,
   onScan,
   scanningId,
@@ -547,6 +556,48 @@ export function Sidebar({
                 }}
                 cancelRename={() => setRenamingCollectionId(null)}
               />
+            ))}
+          </div>
+        )}
+
+        {/* Tags */}
+        <div className="mt-4 mb-1 flex items-center justify-between px-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Tags
+          </span>
+        </div>
+
+        {tags.length === 0 ? (
+          <p className="px-1.5 py-2 text-xs leading-relaxed text-muted">
+            Sin tags. Añádelos desde las tarjetas de estrategia (botón + Tag).
+          </p>
+        ) : (
+          <div className="space-y-0.5">
+            {tags.map((tag) => (
+              <div
+                key={tag.id}
+                onClick={() => onSelectTag(tag.id)}
+                className={`group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-sm transition ${
+                  selectedTagId === tag.id
+                    ? "bg-surface-2 font-medium text-accent"
+                    : "text-foreground/80 hover:bg-surface-2"
+                }`}
+              >
+                <TagIcon className="h-3.5 w-3.5 shrink-0 text-muted" />
+                <span className="min-w-0 flex-1 truncate">#{tag.name}</span>
+                <button
+                  className="hidden shrink-0 rounded p-0.5 text-muted transition group-hover:block hover:text-red-400"
+                  title="Eliminar tag"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.confirm(`¿Eliminar el tag «${tag.name}»?`)) {
+                      onDeleteTag(tag.id);
+                    }
+                  }}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
             ))}
           </div>
         )}

@@ -10,10 +10,12 @@ use sqx_application::use_cases::{self, ScanSummary};
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::StrategyStatus;
+use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
     Sha256Hasher, SqliteCollectionRepository, SqliteSourceFolderRepository, SqliteStore,
-    SqliteStrategyRepository, SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
+    SqliteStrategyRepository, SqliteTagRepository, SqliteVirtualFolderRepository, SqxParserImpl,
+    WindowsFileSystem,
 };
 use sqx_shared::Result;
 use tauri::State;
@@ -219,6 +221,79 @@ fn list_collection_strategies(
     use_cases::list_collection_strategies(&repo, collection_id, parsed_status, search.as_deref())
 }
 
+/// Lista todos los tags.
+#[tauri::command]
+fn list_tags(state: State<'_, AppState>) -> Result<Vec<Tag>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteTagRepository::new(store.conn());
+    use_cases::list_tags(&repo)
+}
+
+/// Añade un tag a una estrategia (lo crea si no existe).
+#[tauri::command]
+fn add_tag_to_strategy(state: State<'_, AppState>, strategy_id: i64, name: String) -> Result<Tag> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteTagRepository::new(store.conn());
+    use_cases::add_tag_to_strategy(&mut repo, strategy_id, &name)
+}
+
+/// Quita un tag de una estrategia (no borra el tag).
+#[tauri::command]
+fn remove_tag_from_strategy(
+    state: State<'_, AppState>,
+    strategy_id: i64,
+    name: String,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteTagRepository::new(store.conn());
+    use_cases::remove_tag_from_strategy(&mut repo, strategy_id, &name)
+}
+
+/// Elimina un tag globalmente.
+#[tauri::command]
+fn delete_tag(state: State<'_, AppState>, tag_id: i64) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteTagRepository::new(store.conn());
+    use_cases::delete_tag(&mut repo, tag_id)
+}
+
+/// Lista las estrategias que llevan un tag.
+#[tauri::command]
+fn list_tag_strategies(
+    state: State<'_, AppState>,
+    tag_id: i64,
+    status: Option<String>,
+    search: Option<String>,
+) -> Result<Vec<StrategyListItem>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    let parsed_status = status.as_deref().and_then(parse_status_from_str);
+    use_cases::list_tag_strategies(&repo, tag_id, parsed_status, search.as_deref())
+}
+
+/// Abre un archivo de estrategia con su aplicación asociada (Windows).
+#[tauri::command]
+fn open_strategy_file(file_path: String) -> Result<()> {
+    let output = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("start")
+        .arg("")
+        .arg(&file_path)
+        .spawn()?;
+    drop(output);
+    Ok(())
+}
+
+/// Muestra un archivo en el Explorador de Windows (seleccionado).
+#[tauri::command]
+fn reveal_strategy_in_explorer(file_path: String) -> Result<()> {
+    let output = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{file_path}"))
+        .spawn()?;
+    drop(output);
+    Ok(())
+}
+
 fn parse_status_from_str(raw: &str) -> Option<StrategyStatus> {
     match raw {
         "CANDIDATE" => Some(StrategyStatus::Candidate),
@@ -269,6 +344,13 @@ pub fn run() {
             add_strategy_to_collection,
             remove_strategy_from_collection,
             list_collection_strategies,
+            list_tags,
+            add_tag_to_strategy,
+            remove_tag_from_strategy,
+            delete_tag,
+            list_tag_strategies,
+            open_strategy_file,
+            reveal_strategy_in_explorer,
             app_data_path
         ])
         .run(tauri::generate_context!())

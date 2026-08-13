@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use sqx_application::ports::{
     CollectionRepository, SourceFolderRepository, StrategyListItem, StrategyRepository,
-    VirtualFolderRepository,
+    TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Direction, FileHash, Strategy, StrategyStatus};
+use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
@@ -246,7 +247,8 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              WHERE 1=1",
@@ -320,7 +322,8 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id \
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              WHERE EXISTS (SELECT 1 FROM strategy_collections sc WHERE sc.strategy_id = s.id AND sc.collection_id = ?1)",
@@ -348,12 +351,54 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    fn list_by_tag(
+        &self,
+        tag_id: i64,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>> {
+        let mut sql = String::from(
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id, \
+             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st2 JOIN tags t ON t.id = st2.tag_id WHERE st2.strategy_id = s.id) AS tags \
+             FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             WHERE EXISTS (SELECT 1 FROM strategy_tags st WHERE st.strategy_id = s.id AND st.tag_id = ?1)",
+        );
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        params.push(Box::new(tag_id));
+
+        if let Some(st) = status {
+            sql.push_str(" AND s.status = ?");
+            params.push(Box::new(st.as_str().to_string()));
+        }
+        if let Some(q) = search {
+            if !q.trim().is_empty() {
+                sql.push_str(" AND (s.display_name LIKE ? OR s.file_name LIKE ? OR s.symbol LIKE ? OR s.timeframe LIKE ?)");
+                let like = format!("%{}%", q.trim());
+                for _ in 0..4 {
+                    params.push(Box::new(like.clone()));
+                }
+            }
+        }
+        sql.push_str(" ORDER BY s.last_seen_at DESC");
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
+    let tags_raw: Option<String> = row.get(14)?;
+    let tags = tags_raw
+        .map(|s| s.split('\u{1}').map(|t| t.to_string()).collect())
+        .unwrap_or_default();
     Ok(StrategyListItem {
         strategy: row_to_strategy(row)?,
         folder_id: row.get(13)?,
+        tags,
     })
 }
 
@@ -584,6 +629,90 @@ impl CollectionRepository for SqliteCollectionRepository<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Repositorio de tags
+// ---------------------------------------------------------------------------
+
+pub struct SqliteTagRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteTagRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+fn row_to_tag(row: &rusqlite::Row<'_>) -> rusqlite::Result<Tag> {
+    Ok(Tag {
+        id: row.get(0)?,
+        name: row.get(1)?,
+    })
+}
+
+impl TagRepository for SqliteTagRepository<'_> {
+    fn insert(&mut self, tag: &Tag) -> Result<i64> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO tags (name) VALUES (?1)",
+            rusqlite::params![tag.name],
+        )?;
+        let id = self.conn.query_row(
+            "SELECT id FROM tags WHERE name = ?1",
+            rusqlite::params![tag.name],
+            |r| r.get(0),
+        )?;
+        Ok(id)
+    }
+
+    fn find_by_name(&self, name: &str) -> Result<Option<Tag>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name FROM tags WHERE name = ?1")?;
+        let mut rows = stmt.query_map([name], row_to_tag)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn list(&self) -> Result<Vec<Tag>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name FROM tags ORDER BY name")?;
+        let rows = stmt.query_map([], row_to_tag)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn delete(&mut self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM tags WHERE id = ?1", rusqlite::params![id])?;
+        Ok(())
+    }
+
+    fn add_to_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO strategy_tags (tag_id, strategy_id) VALUES (?1, ?2)",
+            rusqlite::params![tag_id, strategy_id],
+        )?;
+        Ok(())
+    }
+
+    fn remove_from_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM strategy_tags WHERE tag_id = ?1 AND strategy_id = ?2",
+            rusqlite::params![tag_id, strategy_id],
+        )?;
+        Ok(())
+    }
+
+    fn for_strategy(&self, strategy_id: i64) -> Result<Vec<Tag>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.name FROM tags t \
+             JOIN strategy_tags st ON st.tag_id = t.id \
+             WHERE st.strategy_id = ?1 ORDER BY t.name",
+        )?;
+        let rows = stmt.query_map([strategy_id], row_to_tag)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -804,6 +933,70 @@ mod tests {
                     .len(),
                 1
             );
+        }
+    }
+
+    #[test]
+    fn tag_roundtrip_and_filter() {
+        use sqx_application::use_cases::{
+            add_tag_to_strategy, create_tag, list_tag_strategies, list_tags,
+            remove_tag_from_strategy,
+        };
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let strategy = Strategy {
+            id: 0,
+            file_path: "C:\\SQX\\s.sqx".to_string(),
+            file_name: "s.sqx".to_string(),
+            display_name: "S1".to_string(),
+            symbol: Some("X".to_string()),
+            timeframe: Some("H1".to_string()),
+            direction: Some(Direction::Long),
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+        };
+        let sid = {
+            let mut repo = SqliteStrategyRepository::new(store.conn());
+            repo.insert(&strategy).unwrap()
+        };
+
+        let tag = {
+            let mut repo = SqliteTagRepository::new(store.conn());
+            add_tag_to_strategy(&mut repo, sid, "martingale").unwrap()
+        };
+        assert_eq!(
+            list_tags(&SqliteTagRepository::new(store.conn()))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            let items = list_tag_strategies(&repo, tag.id, None, None).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].tags, vec!["martingale".to_string()]);
+        }
+        {
+            let mut repo = SqliteTagRepository::new(store.conn());
+            remove_tag_from_strategy(&mut repo, sid, "martingale").unwrap();
+        }
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            assert!(list_tag_strategies(&repo, tag.id, None, None)
+                .unwrap()
+                .is_empty());
+        }
+        // El mismo nombre no duplica (name UNIQUE vía create_tag).
+        {
+            let mut repo = SqliteTagRepository::new(store.conn());
+            let again = create_tag(&mut repo, "martingale").unwrap();
+            assert_eq!(again.id, tag.id);
         }
     }
 }

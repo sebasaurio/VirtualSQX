@@ -6,6 +6,7 @@ import type {
   SourceFolder,
   StrategyListItem,
   StrategyStatus,
+  Tag,
   VirtualFolder,
 } from "../types";
 
@@ -83,6 +84,28 @@ export const api = {
       status: opts.status ?? null,
       search: opts.search?.length ? opts.search : null,
     }),
+
+  listTags: () => call<Tag[]>("list_tags"),
+
+  addTagToStrategy: (strategyId: number, name: string) =>
+    call<Tag>("add_tag_to_strategy", { strategyId, name }),
+
+  removeTagFromStrategy: (strategyId: number, name: string) =>
+    call<void>("remove_tag_from_strategy", { strategyId, name }),
+
+  deleteTag: (tagId: number) => call<void>("delete_tag", { tagId }),
+
+  listTagStrategies: (tagId: number, opts: { search?: string } = {}) =>
+    call<StrategyListItem[]>("list_tag_strategies", {
+      tagId,
+      search: opts.search?.length ? opts.search : null,
+    }),
+
+  openStrategyFile: (filePath: string) =>
+    call<void>("open_strategy_file", { filePath }),
+
+  revealStrategyInExplorer: (filePath: string) =>
+    call<void>("reveal_strategy_in_explorer", { filePath }),
 
   /** Abre el diálogo nativo para elegir una carpeta física. */
   async pickFolder(): Promise<string | null> {

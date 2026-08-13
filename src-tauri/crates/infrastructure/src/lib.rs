@@ -10,6 +10,6 @@ pub use fs::WindowsFileSystem;
 pub use hasher::Sha256Hasher;
 pub use sqlite::{
     app_data_dir, SqliteCollectionRepository, SqliteSourceFolderRepository, SqliteStore,
-    SqliteStrategyRepository, SqliteVirtualFolderRepository,
+    SqliteStrategyRepository, SqliteTagRepository, SqliteVirtualFolderRepository,
 };
 pub use sqx_parser::SqxParserImpl;

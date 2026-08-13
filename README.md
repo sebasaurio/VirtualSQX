@@ -32,11 +32,13 @@ MVP en construcción (V0.2). Funcionalidad actual:
 - Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe y dirección (Long/Short/Both).
 - **Carpetas virtuales** jerárquicas + **drag & drop** de estrategias entre carpetas (los archivos físicos jamás se mueven).
 - **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.
+- **Tags** por estrategia (creación automática, filtrado por tag, gestión en el sidebar).
+- **Abrir archivo y mostrar en el Explorador** desde cada tarjeta.
 - **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived.
 - Vista **Unorganized** + búsqueda por nombre, símbolo o timeframe.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
-Pendiente (roadmap): tags, file watcher, backup, etc.
+Pendiente (roadmap): file watcher, backup, etc.
 
 ## Stack
 

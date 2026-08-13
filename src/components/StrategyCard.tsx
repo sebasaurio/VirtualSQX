@@ -1,7 +1,15 @@
 import { useDraggable } from "@dnd-kit/core";
-import { Check, ChevronDown, GripVertical, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ExternalLink,
+  FolderSearch,
+  GripVertical,
+  Plus,
+  X,
+} from "lucide-react";
 import { useState } from "react";
-import type { Strategy, StrategyStatus } from "../types";
+import type { Strategy, StrategyStatus, Tag } from "../types";
 
 const STATUS_STYLES: Record<StrategyStatus, string> = {
   UNORGANIZED: "bg-surface-2 text-muted border-border",
@@ -37,17 +45,35 @@ function formatSize(bytes: number | null): string | null {
 
 interface StrategyCardProps {
   strategy: Strategy;
+  tags: string[];
+  allTags: Tag[];
   onSetStatus?: (status: StrategyStatus) => void;
   onRemoveFromCollection?: () => void;
+  onAddTag?: (name: string) => void;
+  onRemoveTag?: (name: string) => void;
+  onOpenFile?: () => void;
+  onRevealFile?: () => void;
 }
 
-export function StrategyCard({ strategy, onSetStatus, onRemoveFromCollection }: StrategyCardProps) {
+export function StrategyCard({
+  strategy,
+  tags,
+  allTags,
+  onSetStatus,
+  onRemoveFromCollection,
+  onAddTag,
+  onRemoveTag,
+  onOpenFile,
+  onRevealFile,
+}: StrategyCardProps) {
   const meta = [strategy.symbol, strategy.timeframe, strategy.direction && DIRECTION_LABEL[strategy.direction]]
     .filter(Boolean)
     .join(" · ");
 
   const size = formatSize(strategy.file_size);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
+  const [newTag, setNewTag] = useState("");
 
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `strategy-${strategy.id}`,
@@ -57,6 +83,8 @@ export function StrategyCard({ strategy, onSetStatus, onRemoveFromCollection }: 
   const style = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
     : undefined;
+
+  const availableTags = allTags.filter((t) => !tags.includes(t.name));
 
   return (
     <div
@@ -79,11 +107,113 @@ export function StrategyCard({ strategy, onSetStatus, onRemoveFromCollection }: 
           {strategy.display_name}
         </div>
         {meta && <div className="mt-0.5 truncate text-xs text-muted">{meta}</div>}
+
+        {(tags.length > 0 || onAddTag) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[11px] text-accent"
+              >
+                #{tag}
+                {onRemoveTag && (
+                  <button
+                    className="text-muted transition hover:text-red-400"
+                    title="Quitar tag"
+                    onClick={() => onRemoveTag(tag)}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
+            {onAddTag && (
+              <div className="relative">
+                <button
+                  className="flex items-center gap-0.5 rounded-full border border-dashed border-border px-2 py-0.5 text-[11px] text-muted transition hover:border-accent/50 hover:text-accent"
+                  onClick={() => setTagMenuOpen((o) => !o)}
+                >
+                  <Plus className="h-2.5 w-2.5" />
+                  Tag
+                </button>
+                {tagMenuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setTagMenuOpen(false)} />
+                    <div className="absolute left-0 top-7 z-20 w-44 rounded-md border border-border bg-surface-2 p-1.5 shadow-lg">
+                      {availableTags.length > 0 && (
+                        <div className="mb-1 max-h-32 overflow-y-auto">
+                          {availableTags.map((t) => (
+                            <button
+                              key={t.id}
+                              onClick={() => {
+                                setTagMenuOpen(false);
+                                onAddTag(t.name);
+                              }}
+                              className="block w-full rounded px-2 py-1 text-left text-xs text-foreground/80 transition hover:bg-surface hover:text-foreground"
+                            >
+                              #{t.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1 border-t border-border pt-1.5">
+                        <input
+                          value={newTag}
+                          onChange={(e) => setNewTag(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newTag.trim()) {
+                              setTagMenuOpen(false);
+                              onAddTag(newTag.trim());
+                              setNewTag("");
+                            }
+                          }}
+                          placeholder="Nuevo tag..."
+                          className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted"
+                        />
+                        <button
+                          className="rounded p-0.5 text-accent"
+                          onClick={() => {
+                            if (newTag.trim()) {
+                              setTagMenuOpen(false);
+                              onAddTag(newTag.trim());
+                              setNewTag("");
+                            }
+                          }}
+                        >
+                          <Check className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="mt-1 flex items-center gap-2 text-xs text-muted/80">
           <span className="truncate text-muted/60" title={strategy.file_path}>
             {strategy.file_path}
           </span>
           {size && <span className="shrink-0">{size}</span>}
+          {onRevealFile && (
+            <button
+              className="shrink-0 rounded p-0.5 text-muted transition hover:text-accent"
+              title="Mostrar en el Explorador"
+              onClick={onRevealFile}
+            >
+              <FolderSearch className="h-3 w-3" />
+            </button>
+          )}
+          {onOpenFile && (
+            <button
+              className="shrink-0 rounded p-0.5 text-muted transition hover:text-accent"
+              title="Abrir archivo"
+              onClick={onOpenFile}
+            >
+              <ExternalLink className="h-3 w-3" />
+            </button>
+          )}
         </div>
       </div>
 

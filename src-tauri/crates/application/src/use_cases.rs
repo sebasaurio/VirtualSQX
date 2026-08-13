@@ -9,12 +9,13 @@ use serde::Serialize;
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{FileHash, Strategy, StrategyStatus};
+use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
     CollectionRepository, FileSystemPort, HasherPort, SourceFolderRepository, SqxParser,
-    StrategyListItem, StrategyRepository, VirtualFolderRepository,
+    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -314,6 +315,76 @@ pub fn list_collection_strategies<R: StrategyRepository>(
     repo.list_in_collection(collection_id, status, search)
 }
 
+// ---------------------------------------------------------------------------
+// Tags
+// ---------------------------------------------------------------------------
+
+/// Crea un tag, o devuelve el existente si el nombre ya está en uso.
+pub fn create_tag<T: TagRepository>(repo: &mut T, name: &str) -> Result<Tag> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Message("tag name cannot be empty".to_string()));
+    }
+    if let Some(existing) = repo.find_by_name(name)? {
+        return Ok(existing);
+    }
+    let tag = Tag {
+        id: 0,
+        name: name.to_string(),
+    };
+    let id = repo.insert(&tag)?;
+    Ok(Tag { id, ..tag })
+}
+
+/// Lista todos los tags.
+pub fn list_tags<T: TagRepository>(repo: &T) -> Result<Vec<Tag>> {
+    repo.list()
+}
+
+/// Elimina un tag (las asignaciones `strategy_tags` cascan).
+pub fn delete_tag<T: TagRepository>(repo: &mut T, id: i64) -> Result<()> {
+    repo.delete(id)
+}
+
+/// Añade un tag a una estrategia, creándolo si no existe (idempotente).
+pub fn add_tag_to_strategy<T: TagRepository>(
+    repo: &mut T,
+    strategy_id: i64,
+    tag_name: &str,
+) -> Result<Tag> {
+    let tag = create_tag(repo, tag_name)?;
+    repo.add_to_strategy(tag.id, strategy_id)?;
+    Ok(tag)
+}
+
+/// Quita un tag de una estrategia (no borra el tag).
+pub fn remove_tag_from_strategy<T: TagRepository>(
+    repo: &mut T,
+    strategy_id: i64,
+    tag_name: &str,
+) -> Result<()> {
+    let name = tag_name.trim();
+    if let Some(tag) = repo.find_by_name(name)? {
+        repo.remove_from_strategy(tag.id, strategy_id)?;
+    }
+    Ok(())
+}
+
+/// Tags asignados a una estrategia.
+pub fn tags_for_strategy<T: TagRepository>(repo: &T, strategy_id: i64) -> Result<Vec<Tag>> {
+    repo.for_strategy(strategy_id)
+}
+
+/// Lista las estrategias (con carpeta y tags) que llevan un tag.
+pub fn list_tag_strategies<R: StrategyRepository>(
+    repo: &R,
+    tag_id: i64,
+    status: Option<StrategyStatus>,
+    search: Option<&str>,
+) -> Result<Vec<StrategyListItem>> {
+    repo.list_by_tag(tag_id, status, search)
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -335,6 +406,8 @@ mod tests {
         folder_of: HashMap<i64, Option<i64>>,
         collections: Vec<Collection>,
         membership: HashMap<i64, Vec<i64>>,
+        tags: Vec<Tag>,
+        strategy_tags: HashMap<i64, Vec<i64>>,
     }
 
     impl MemStrategyRepo {
@@ -345,6 +418,8 @@ mod tests {
                 folder_of: HashMap::new(),
                 collections: Vec::new(),
                 membership: HashMap::new(),
+                tags: Vec::new(),
+                strategy_tags: HashMap::new(),
             }
         }
     }
@@ -412,6 +487,7 @@ mod tests {
                 .map(|s| StrategyListItem {
                     strategy: s.clone(),
                     folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                    tags: self.tags_of(&s.id),
                 })
                 .collect())
         }
@@ -450,8 +526,51 @@ mod tests {
                 .map(|s| StrategyListItem {
                     strategy: s.clone(),
                     folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                    tags: self.tags_of(&s.id),
                 })
                 .collect())
+        }
+        fn list_by_tag(
+            &self,
+            tag_id: i64,
+            status: Option<StrategyStatus>,
+            search: Option<&str>,
+        ) -> Result<Vec<StrategyListItem>> {
+            Ok(self
+                .items
+                .iter()
+                .filter(|s| {
+                    self.strategy_tags
+                        .get(&s.id)
+                        .map(|ids| ids.contains(&tag_id))
+                        .unwrap_or(false)
+                        && status.is_none_or(|st| s.status == st)
+                        && search.is_none_or(|q| {
+                            s.display_name.to_lowercase().contains(&q.to_lowercase())
+                                || s.file_name.to_lowercase().contains(&q.to_lowercase())
+                        })
+                })
+                .map(|s| StrategyListItem {
+                    strategy: s.clone(),
+                    folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                    tags: self.tags_of(&s.id),
+                })
+                .collect())
+        }
+    }
+
+    impl MemStrategyRepo {
+        fn tags_of(&self, strategy_id: &i64) -> Vec<String> {
+            self.strategy_tags
+                .get(strategy_id)
+                .map(|ids| {
+                    self.tags
+                        .iter()
+                        .filter(|t| ids.contains(&t.id))
+                        .map(|t| t.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
         }
     }
 
@@ -492,6 +611,55 @@ mod tests {
                 members.retain(|id| *id != strategy_id);
             }
             Ok(())
+        }
+    }
+
+    impl TagRepository for MemStrategyRepo {
+        fn insert(&mut self, tag: &Tag) -> Result<i64> {
+            let mut t = tag.clone();
+            t.id = self.next_id;
+            self.next_id += 1;
+            self.tags.push(t);
+            Ok(self.next_id - 1)
+        }
+        fn find_by_name(&self, name: &str) -> Result<Option<Tag>> {
+            Ok(self.tags.iter().find(|t| t.name == name).cloned())
+        }
+        fn list(&self) -> Result<Vec<Tag>> {
+            Ok(self.tags.clone())
+        }
+        fn delete(&mut self, id: i64) -> Result<()> {
+            self.tags.retain(|t| t.id != id);
+            for ids in self.strategy_tags.values_mut() {
+                ids.retain(|tid| *tid != id);
+            }
+            Ok(())
+        }
+        fn add_to_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()> {
+            let ids = self.strategy_tags.entry(strategy_id).or_default();
+            if !ids.contains(&tag_id) {
+                ids.push(tag_id);
+            }
+            Ok(())
+        }
+        fn remove_from_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()> {
+            if let Some(ids) = self.strategy_tags.get_mut(&strategy_id) {
+                ids.retain(|id| *id != tag_id);
+            }
+            Ok(())
+        }
+        fn for_strategy(&self, strategy_id: i64) -> Result<Vec<Tag>> {
+            Ok(self
+                .strategy_tags
+                .get(&strategy_id)
+                .map(|ids| {
+                    self.tags
+                        .iter()
+                        .filter(|t| ids.contains(&t.id))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default())
         }
     }
 
@@ -660,5 +828,53 @@ mod tests {
         assert!(list_collection_strategies(&repo, fav.id, None, None)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn tags_roundtrip() {
+        let mut repo = MemStrategyRepo::new();
+        let sid = StrategyRepository::insert(
+            &mut repo,
+            &Strategy {
+                id: 0,
+                file_path: "C:\\SQX\\a.sqx".to_string(),
+                file_name: "a.sqx".to_string(),
+                display_name: "A".to_string(),
+                symbol: None,
+                timeframe: None,
+                direction: None,
+                status: StrategyStatus::Unorganized,
+                file_hash: None,
+                file_size: None,
+                created_at: 1,
+                updated_at: 1,
+                last_seen_at: 1,
+            },
+        )
+        .unwrap();
+
+        let t = add_tag_to_strategy(&mut repo, sid, "  martingale ").unwrap();
+        assert_eq!(t.name, "martingale");
+        // Crear de nuevo con el mismo nombre devuelve el existente.
+        let t2 = create_tag(&mut repo, "martingale").unwrap();
+        assert_eq!(t.id, t2.id);
+        // Idempotente.
+        add_tag_to_strategy(&mut repo, sid, "martingale").unwrap();
+
+        assert_eq!(tags_for_strategy(&repo, sid).unwrap().len(), 1);
+        assert_eq!(list_tags(&repo).unwrap().len(), 1);
+
+        let items = list_tag_strategies(&repo, t.id, None, None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].tags, vec!["martingale".to_string()]);
+
+        remove_tag_from_strategy(&mut repo, sid, "martingale").unwrap();
+        assert!(tags_for_strategy(&repo, sid).unwrap().is_empty());
+        assert!(list_tag_strategies(&repo, t.id, None, None)
+            .unwrap()
+            .is_empty());
+
+        delete_tag(&mut repo, t.id).unwrap();
+        assert!(list_tags(&repo).unwrap().is_empty());
     }
 }

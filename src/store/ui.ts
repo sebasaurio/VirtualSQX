@@ -6,16 +6,21 @@ interface UiState {
   folderId: number | null;
   /** Colección seleccionada; `null` = ninguna. Tiene prioridad sobre folderId. */
   collectionId: number | null;
+  /** Tag seleccionado; `null` = ninguno. Tiene prioridad sobre los anteriores. */
+  tagId: number | null;
   setSearch: (value: string) => void;
   setFolderId: (value: number | null) => void;
   setCollectionId: (value: number | null) => void;
+  setTagId: (value: number | null) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
   search: "",
   folderId: null,
   collectionId: null,
+  tagId: null,
   setSearch: (search) => set({ search }),
-  setFolderId: (folderId) => set({ folderId, collectionId: null }),
-  setCollectionId: (collectionId) => set({ collectionId, folderId: null }),
+  setFolderId: (folderId) => set({ folderId, collectionId: null, tagId: null }),
+  setCollectionId: (collectionId) => set({ collectionId, folderId: null, tagId: null }),
+  setTagId: (tagId) => set({ tagId, folderId: null, collectionId: null }),
 }));
