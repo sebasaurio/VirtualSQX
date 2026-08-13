@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, X } from "lucide-react";
+import { FileDown, FileUp, FolderOpen, X } from "lucide-react";
 import { api } from "../lib/api";
 
 interface SettingsModalProps {
   onClose: () => void;
   onExportBackup: () => void;
+  onImportedConfig: () => void;
 }
 
-export function SettingsModal({ onClose, onExportBackup }: SettingsModalProps) {
+export function SettingsModal({ onClose, onExportBackup, onImportedConfig }: SettingsModalProps) {
   const dataPath = useQuery({
     queryKey: ["app-data-path"],
     queryFn: () => api.appDataPath(),
@@ -58,6 +59,38 @@ export function SettingsModal({ onClose, onExportBackup }: SettingsModalProps) {
               <FolderOpen className="h-3.5 w-3.5" />
               Exportar backup de la base de datos
             </button>
+          </div>
+
+          <div className="border-t border-border pt-3">
+            <div className="mb-1 text-xs font-medium text-muted">Esquema de organización</div>
+            <div className="flex gap-2">
+              <button
+                onClick={async () => {
+                  const path = await api.saveConfigDialog();
+                  if (path) await api.exportConfig(path);
+                }}
+                className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs text-muted transition hover:border-accent/50 hover:text-accent"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                Exportar
+              </button>
+              <button
+                onClick={async () => {
+                  const path = await api.pickConfigDialog();
+                  if (path) {
+                    await api.importConfig(path);
+                    onImportedConfig();
+                  }
+                }}
+                className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs text-muted transition hover:border-accent/50 hover:text-accent"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                Importar
+              </button>
+            </div>
+            <p className="mt-1 text-[11px] text-muted/70">
+              Carpetas, colecciones y tags (idempotente por nombre).
+            </p>
           </div>
 
           <div className="border-t border-border pt-3 text-xs text-muted">

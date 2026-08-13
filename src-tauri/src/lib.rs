@@ -551,6 +551,102 @@ fn open_data_dir() -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ConfigFolder {
+    name: String,
+    parent: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ConfigExport {
+    folders: Vec<ConfigFolder>,
+    collections: Vec<String>,
+    tags: Vec<String>,
+}
+
+/// Exporta el esquema de organización (carpetas, colecciones, tags) a JSON.
+#[tauri::command]
+fn export_config(state: State<'_, AppState>, dest_path: String) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let folders =
+        use_cases::list_virtual_folders(&SqliteVirtualFolderRepository::new(store.conn()))?;
+    let collections = use_cases::list_collections(&SqliteCollectionRepository::new(store.conn()))?;
+    let tags = use_cases::list_tags(&SqliteTagRepository::new(store.conn()))?;
+
+    let by_id: std::collections::HashMap<i64, &sqx_domain::virtual_folder::VirtualFolder> =
+        folders.iter().map(|f| (f.id, f)).collect();
+    let config = ConfigExport {
+        folders: folders
+            .iter()
+            .map(|f| ConfigFolder {
+                name: f.name.clone(),
+                parent: f
+                    .parent_id
+                    .and_then(|p| by_id.get(&p).map(|pf| pf.name.clone())),
+            })
+            .collect(),
+        collections: collections.into_iter().map(|c| c.name).collect(),
+        tags: tags.into_iter().map(|t| t.name).collect(),
+    };
+    let json = serde_json::to_string_pretty(&config)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
+    std::fs::write(&dest_path, json)?;
+    Ok(())
+}
+
+/// Importa un esquema de organización desde JSON (idempotente por nombre).
+#[tauri::command]
+fn import_config(state: State<'_, AppState>, src_path: String) -> Result<()> {
+    let raw = std::fs::read_to_string(&src_path)?;
+    let config: ConfigExport =
+        serde_json::from_str(&raw).map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
+    let mut store = state.store.lock().unwrap();
+
+    let existing_folders =
+        use_cases::list_virtual_folders(&SqliteVirtualFolderRepository::new(store.conn()))?;
+    let mut name_to_id: std::collections::HashMap<String, i64> = existing_folders
+        .iter()
+        .map(|f| (f.name.clone(), f.id))
+        .collect();
+
+    for folder in &config.folders {
+        let parent_id = folder
+            .parent
+            .as_ref()
+            .and_then(|p| name_to_id.get(p))
+            .copied();
+        let id = if let Some(existing) = name_to_id.get(&folder.name) {
+            *existing
+        } else {
+            let created = use_cases::create_virtual_folder(
+                &mut SqliteVirtualFolderRepository::new(store.conn()),
+                &folder.name,
+                parent_id,
+            )?;
+            name_to_id.insert(folder.name.clone(), created.id);
+            created.id
+        };
+        let _ = id;
+    }
+
+    for name in &config.collections {
+        let existing = use_cases::list_collections(&SqliteCollectionRepository::new(store.conn()))?;
+        if !existing.iter().any(|c| &c.name == name) {
+            use_cases::create_collection(
+                &mut SqliteCollectionRepository::new(store.conn()),
+                name,
+                None,
+            )?;
+        }
+    }
+
+    for name in &config.tags {
+        use_cases::create_tag(&mut SqliteTagRepository::new(store.conn()), name)?;
+    }
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     logger::init().expect("failed to init logger");
@@ -612,6 +708,8 @@ pub fn run() {
             reveal_strategy_in_explorer,
             app_data_path,
             open_data_dir,
+            export_config,
+            import_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

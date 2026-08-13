@@ -619,7 +619,11 @@ export default function App() {
         ) : null}
       </DragOverlay>
       {settingsOpen && (
-        <SettingsModal onClose={() => setSettingsOpen(false)} onExportBackup={exportBackup} />
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
+          onExportBackup={exportBackup}
+          onImportedConfig={invalidateAll}
+        />
       )}
     </DndContext>
   );

@@ -52,6 +52,10 @@ export const api = {
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),
 
+  exportConfig: (destPath: string) => call<void>("export_config", { destPath }),
+
+  importConfig: (srcPath: string) => call<void>("import_config", { srcPath }),
+
   appDataPath: () => call<string>("app_data_path"),
 
   openDataDir: () => call<void>("open_data_dir"),
@@ -185,5 +189,24 @@ export const api = {
     if (picked === null) return null;
     await writeTextFile(String(picked), contents);
     return String(picked);
+  },
+
+  /** Pide una ruta de destino para exportar el esquema de organización. */
+  async saveConfigDialog(): Promise<string | null> {
+    const picked = await save({
+      defaultPath: "sqx-organizer-config.json",
+      filters: [{ name: "Configuración JSON", extensions: ["json"] }],
+      title: "Exportar esquema de organización",
+    });
+    return picked === null ? null : String(picked);
+  },
+
+  /** Pide un archivo de configuración para importar. */
+  async pickConfigDialog(): Promise<string | null> {
+    const picked = await open({
+      filters: [{ name: "Configuración JSON", extensions: ["json"] }],
+      title: "Importar esquema de organización",
+    });
+    return picked === null ? null : String(picked);
   },
 };

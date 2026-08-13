@@ -45,9 +45,9 @@ MVP en construcción (V0.4). Funcionalidad actual:
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
 Pendiente (roadmap):
-- Contadores por carpeta/colección en el sidebar.
-- Confirmar/descartar duplicados en bloque.
 - Exportar/importar la configuración (carpetas, colecciones, tags).
+- Vista en lista compacta / columnas.
+- Papelera y archivos huérfanos (estrategias cuyo `.sqx` ya no existe).
 
 ## Stack
 
