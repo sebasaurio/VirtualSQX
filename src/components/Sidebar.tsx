@@ -9,10 +9,11 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
-import type { SourceFolder, VirtualFolder } from "../types";
+import type { Collection, SourceFolder, VirtualFolder } from "../types";
 
 function formatRelative(ts: number | null): string {
   if (!ts) return "nunca";
@@ -171,17 +172,129 @@ function SourceFolderListItem({ folder, onScan, scanning }: SourceFolderListItem
 }
 
 // ---------------------------------------------------------------------------
+// Fila de colección (seleccionable + droppable + renombrable/borrable)
+// ---------------------------------------------------------------------------
+
+interface CollectionRowProps {
+  collection: Collection;
+  selected: boolean;
+  onSelect: () => void;
+  onRename: (newName: string) => void;
+  onDelete: () => void;
+  renaming: boolean;
+  renameValue: string;
+  setRenameValue: (v: string) => void;
+  commitRename: () => void;
+  cancelRename: () => void;
+}
+
+function CollectionRow({
+  collection,
+  selected,
+  onSelect,
+  onRename,
+  onDelete,
+  renaming,
+  renameValue,
+  setRenameValue,
+  commitRename,
+  cancelRename,
+}: CollectionRowProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: `collection-${collection.id}`,
+    data: { collectionId: collection.id },
+  });
+
+  if (renaming) {
+    return (
+      <div
+        ref={setNodeRef}
+        className="flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-1"
+      >
+        <Star className="h-3.5 w-3.5 shrink-0 text-yellow-400/80" />
+        <input
+          autoFocus
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitRename();
+            if (e.key === "Escape") cancelRename();
+          }}
+          className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none"
+        />
+        <button className="rounded p-0.5 text-accent" onClick={commitRename} title="Guardar">
+          <Check className="h-3.5 w-3.5" />
+        </button>
+        <button
+          className="rounded p-0.5 text-muted hover:text-foreground"
+          onClick={cancelRename}
+          title="Cancelar"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      onClick={onSelect}
+      className={`group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-sm transition ${
+        selected
+          ? "bg-surface-2 font-medium text-accent"
+          : isOver
+            ? "bg-surface-2/80 text-foreground ring-1 ring-inset ring-accent/50"
+            : "text-foreground/80 hover:bg-surface-2"
+      }`}
+    >
+      <Star className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-yellow-400" : "text-yellow-400/70"}`} />
+      <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+      <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-accent"
+          title="Renombrar"
+          onClick={(e) => {
+            e.stopPropagation();
+            setRenameValue(collection.name);
+            onRename(collection.name);
+          }}
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
+        <button
+          className="rounded p-0.5 text-muted transition hover:text-red-400"
+          title="Eliminar colección"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Sidebar
 // ---------------------------------------------------------------------------
 
 interface SidebarProps {
   folders: VirtualFolder[];
+  collections: Collection[];
   sourceFolders: SourceFolder[];
   selectedFolderId: number | null;
+  selectedCollectionId: number | null;
   onSelectFolder: (id: number | null) => void;
+  onSelectCollection: (id: number | null) => void;
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
+  onCreateCollection: (name: string) => Promise<unknown>;
+  onRenameCollection: (collectionId: number, newName: string) => Promise<unknown>;
+  onDeleteCollection: (collectionId: number) => Promise<unknown>;
   onAddSourceFolder: () => Promise<unknown>;
   onScan: (id: number) => void;
   scanningId: number | null;
@@ -194,12 +307,18 @@ interface TreeNode {
 
 export function Sidebar({
   folders,
+  collections,
   sourceFolders,
   selectedFolderId,
+  selectedCollectionId,
   onSelectFolder,
+  onSelectCollection,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  onCreateCollection,
+  onRenameCollection,
+  onDeleteCollection,
   onAddSourceFolder,
   onScan,
   scanningId,
@@ -210,6 +329,10 @@ export function Sidebar({
   const [newName, setNewName] = useState("");
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState("");
+
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState("");
+  const [renamingCollectionId, setRenamingCollectionId] = useState<number | null>(null);
 
   const tree = useMemo<TreeNode[]>(() => {
     const nodes = new Map<number, TreeNode>();
@@ -338,6 +461,94 @@ export function Sidebar({
           </p>
         ) : (
           <div className="space-y-0.5">{tree.map((node) => renderNode(node, 0))}</div>
+        )}
+
+        {/* Colecciones */}
+        <div className="mt-4 mb-1 flex items-center justify-between px-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Colecciones
+          </span>
+          <button
+            className="rounded p-1 text-muted transition hover:text-accent"
+            title="Nueva colección"
+            onClick={() => {
+              setCreatingCollection((c) => !c);
+              setNewCollectionName("");
+            }}
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+
+        {creatingCollection && (
+          <div className="mb-1 flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-1">
+            <Star className="h-3.5 w-3.5 shrink-0 text-yellow-400/80" />
+            <input
+              autoFocus
+              value={newCollectionName}
+              onChange={(e) => setNewCollectionName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  const name = newCollectionName.trim();
+                  if (name) onCreateCollection(name);
+                  setCreatingCollection(false);
+                }
+                if (e.key === "Escape") setCreatingCollection(false);
+              }}
+              placeholder="Nombre de la colección"
+              className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
+            />
+            <button
+              className="rounded p-0.5 text-accent"
+              onClick={() => {
+                const name = newCollectionName.trim();
+                if (name) onCreateCollection(name);
+                setCreatingCollection(false);
+              }}
+              title="Crear"
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+            <button
+              className="rounded p-0.5 text-muted hover:text-foreground"
+              onClick={() => setCreatingCollection(false)}
+              title="Cancelar"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {collections.length === 0 && !creatingCollection ? (
+          <p className="px-1.5 py-2 text-xs leading-relaxed text-muted">
+            Sin colecciones. Arrastra estrategias aquí para agruparlas.
+          </p>
+        ) : (
+          <div className="space-y-0.5">
+            {collections.map((collection) => (
+              <CollectionRow
+                key={collection.id}
+                collection={collection}
+                selected={selectedCollectionId === collection.id}
+                onSelect={() => onSelectCollection(collection.id)}
+                onRename={() => setRenamingCollectionId(collection.id)}
+                onDelete={() => {
+                  if (window.confirm(`¿Eliminar la colección «${collection.name}»?`)) {
+                    onDeleteCollection(collection.id);
+                  }
+                }}
+                renaming={renamingCollectionId === collection.id}
+                renameValue={renameValue}
+                setRenameValue={setRenameValue}
+                commitRename={() => {
+                  const name = renameValue.trim();
+                  if (name) onRenameCollection(collection.id, name);
+                  setRenamingCollectionId(null);
+                }}
+                cancelRename={() => setRenamingCollectionId(null)}
+              />
+            ))}
+          </div>
         )}
 
         {/* Carpetas fuente */}

@@ -31,11 +31,12 @@ MVP en construcción (V0.2). Funcionalidad actual:
 - Añadir carpeta fuente (dónde SQX genera las estrategias) y escanearla, con hash SHA-256 y sin duplicar registros.
 - Extracción de metadatos reales del formato SQX (ZIP con `settings.xml` + `strategy_Portfolio.xml`): símbolo, timeframe y dirección (Long/Short/Both).
 - **Carpetas virtuales** jerárquicas + **drag & drop** de estrategias entre carpetas (los archivos físicos jamás se mueven).
+- **Colecciones** (agrupaciones planas tipo Favoritos): crear/renombrar/eliminar, arrastrar estrategias, y quitar de una colección.
 - **Workflow de estados**: marcar estrategias como Candidate / Reviewing / Validated / Rejected / Archived.
 - Vista **Unorganized** + búsqueda por nombre, símbolo o timeframe.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
-Pendiente (roadmap): colecciones, tags, file watcher, backup, etc.
+Pendiente (roadmap): tags, file watcher, backup, etc.
 
 ## Stack
 

@@ -47,6 +47,14 @@ export interface VirtualFolder {
   created_at: number;
 }
 
+export interface Collection {
+  id: number;
+  name: string;
+  icon: string | null;
+  sort_order: number;
+  created_at: number;
+}
+
 /** Estrategia con su ubicación virtual actual (devuelta por `list_strategies`). */
 export interface StrategyListItem {
   strategy: Strategy;

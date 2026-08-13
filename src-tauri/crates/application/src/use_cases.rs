@@ -6,14 +6,15 @@
 use std::path::Path;
 
 use serde::Serialize;
+use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{FileHash, Strategy, StrategyStatus};
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    FileSystemPort, HasherPort, SourceFolderRepository, SqxParser, StrategyListItem,
-    StrategyRepository, VirtualFolderRepository,
+    CollectionRepository, FileSystemPort, HasherPort, SourceFolderRepository, SqxParser,
+    StrategyListItem, StrategyRepository, VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -228,6 +229,91 @@ pub fn set_strategy_status<R: StrategyRepository>(
     repo.set_status(strategy_id, status)
 }
 
+// ---------------------------------------------------------------------------
+// Colecciones
+// ---------------------------------------------------------------------------
+
+/// Crea una colección (agrupación plana; una estrategia puede estar en varias).
+pub fn create_collection<C: CollectionRepository>(
+    repo: &mut C,
+    name: &str,
+    icon: Option<&str>,
+) -> Result<Collection> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Message(
+            "collection name cannot be empty".to_string(),
+        ));
+    }
+    let collection = Collection {
+        id: 0,
+        name: name.to_string(),
+        icon: icon.map(|s| s.to_string()),
+        sort_order: 0,
+        created_at: now_unix(),
+    };
+    let id = repo.insert(&collection)?;
+    Ok(Collection { id, ..collection })
+}
+
+/// Renombra una colección.
+pub fn rename_collection<C: CollectionRepository>(
+    repo: &mut C,
+    id: i64,
+    new_name: &str,
+) -> Result<Collection> {
+    let name = new_name.trim();
+    if name.is_empty() {
+        return Err(Error::Message(
+            "collection name cannot be empty".to_string(),
+        ));
+    }
+    let mut collection = repo
+        .get(id)?
+        .ok_or_else(|| Error::Message(format!("collection {id} not found")))?;
+    collection.name = name.to_string();
+    repo.update(&collection)?;
+    Ok(collection)
+}
+
+/// Elimina una colección (las relaciones `strategy_collections` cascan).
+pub fn delete_collection<C: CollectionRepository>(repo: &mut C, id: i64) -> Result<()> {
+    repo.delete(id)
+}
+
+/// Lista todas las colecciones.
+pub fn list_collections<C: CollectionRepository>(repo: &C) -> Result<Vec<Collection>> {
+    repo.list()
+}
+
+/// Añade una estrategia a una colección (operación idempotente).
+pub fn add_strategy_to_collection<C: CollectionRepository>(
+    repo: &mut C,
+    collection_id: i64,
+    strategy_id: i64,
+) -> Result<()> {
+    repo.add_strategy(collection_id, strategy_id)
+}
+
+/// Quita una estrategia de una colección.
+pub fn remove_strategy_from_collection<C: CollectionRepository>(
+    repo: &mut C,
+    collection_id: i64,
+    strategy_id: i64,
+) -> Result<()> {
+    repo.remove_strategy(collection_id, strategy_id)
+}
+
+/// Lista las estrategias de una colección, con su carpeta virtual.
+pub fn list_collection_strategies<R: StrategyRepository>(
+    repo: &R,
+    collection_id: i64,
+    status: Option<StrategyStatus>,
+    search: Option<&str>,
+) -> Result<Vec<StrategyListItem>> {
+    repo.list_in_collection(collection_id, status, search)
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -247,6 +333,8 @@ mod tests {
         items: Vec<Strategy>,
         next_id: i64,
         folder_of: HashMap<i64, Option<i64>>,
+        collections: Vec<Collection>,
+        membership: HashMap<i64, Vec<i64>>,
     }
 
     impl MemStrategyRepo {
@@ -255,6 +343,8 @@ mod tests {
                 items: Vec::new(),
                 next_id: 1,
                 folder_of: HashMap::new(),
+                collections: Vec::new(),
+                membership: HashMap::new(),
             }
         }
     }
@@ -332,6 +422,74 @@ mod tests {
         fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()> {
             if let Some(s) = self.items.iter_mut().find(|s| s.id == strategy_id) {
                 s.status = status;
+            }
+            Ok(())
+        }
+        fn list_in_collection(
+            &self,
+            collection_id: i64,
+            status: Option<StrategyStatus>,
+            search: Option<&str>,
+        ) -> Result<Vec<StrategyListItem>> {
+            let members: Vec<i64> = self
+                .membership
+                .get(&collection_id)
+                .cloned()
+                .unwrap_or_default();
+            Ok(self
+                .items
+                .iter()
+                .filter(|s| {
+                    members.contains(&s.id)
+                        && status.is_none_or(|st| s.status == st)
+                        && search.is_none_or(|q| {
+                            s.display_name.to_lowercase().contains(&q.to_lowercase())
+                                || s.file_name.to_lowercase().contains(&q.to_lowercase())
+                        })
+                })
+                .map(|s| StrategyListItem {
+                    strategy: s.clone(),
+                    folder_id: self.folder_of.get(&s.id).copied().flatten(),
+                })
+                .collect())
+        }
+    }
+
+    impl CollectionRepository for MemStrategyRepo {
+        fn insert(&mut self, collection: &Collection) -> Result<i64> {
+            let mut c = collection.clone();
+            c.id = self.next_id;
+            self.next_id += 1;
+            self.collections.push(c);
+            Ok(self.next_id - 1)
+        }
+        fn update(&mut self, collection: &Collection) -> Result<()> {
+            if let Some(slot) = self.collections.iter_mut().find(|c| c.id == collection.id) {
+                *slot = collection.clone();
+            }
+            Ok(())
+        }
+        fn delete(&mut self, id: i64) -> Result<()> {
+            self.collections.retain(|c| c.id != id);
+            self.membership.remove(&id);
+            Ok(())
+        }
+        fn list(&self) -> Result<Vec<Collection>> {
+            Ok(self.collections.clone())
+        }
+        fn get(&self, id: i64) -> Result<Option<Collection>> {
+            Ok(self.collections.iter().find(|c| c.id == id).cloned())
+        }
+        fn add_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()> {
+            let members = self.membership.entry(collection_id).or_default();
+            if !members.contains(&strategy_id) {
+                members.push(strategy_id);
+            }
+            Ok(())
+        }
+        fn remove_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()> {
+            if let Some(members) = self.membership.get_mut(&collection_id) {
+                members.retain(|id| *id != strategy_id);
             }
             Ok(())
         }
@@ -452,5 +610,55 @@ mod tests {
         let mut repo = MemSourceRepo::new();
         let res = add_source_folder(&mut repo, "Z:\\definitely\\missing", false);
         assert!(matches!(res, Err(Error::FolderNotFound(_))));
+    }
+
+    #[test]
+    fn collections_roundtrip() {
+        let mut repo = MemStrategyRepo::new();
+
+        // Dos estrategias.
+        let mk = |id: i64, name: &str| Strategy {
+            id,
+            file_path: format!("C:\\SQX\\{name}"),
+            file_name: name.to_string(),
+            display_name: name.to_string(),
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+        };
+        let s1 = StrategyRepository::insert(&mut repo, &mk(0, "a.sqx")).unwrap();
+        let s2 = StrategyRepository::insert(&mut repo, &mk(0, "b.sqx")).unwrap();
+
+        let fav = create_collection(&mut repo, " Favoritos ", None).unwrap();
+        assert_eq!(fav.name, "Favoritos");
+        assert_eq!(list_collections(&repo).unwrap().len(), 1);
+
+        add_strategy_to_collection(&mut repo, fav.id, s1).unwrap();
+        add_strategy_to_collection(&mut repo, fav.id, s2).unwrap();
+        // Idempotente.
+        add_strategy_to_collection(&mut repo, fav.id, s1).unwrap();
+
+        let items = list_collection_strategies(&repo, fav.id, None, None).unwrap();
+        assert_eq!(items.len(), 2);
+
+        remove_strategy_from_collection(&mut repo, fav.id, s1).unwrap();
+        let items = list_collection_strategies(&repo, fav.id, None, None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].strategy.id, s2);
+
+        let renamed = rename_collection(&mut repo, fav.id, "Top").unwrap();
+        assert_eq!(renamed.name, "Top");
+
+        delete_collection(&mut repo, fav.id).unwrap();
+        assert!(list_collections(&repo).unwrap().is_empty());
+        assert!(list_collection_strategies(&repo, fav.id, None, None)
+            .unwrap()
+            .is_empty());
     }
 }

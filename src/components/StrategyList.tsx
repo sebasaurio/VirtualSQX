@@ -7,9 +7,16 @@ interface StrategyListProps {
   isLoading: boolean;
   search: string;
   onSetStatus?: (strategyId: number, status: StrategyStatus) => void;
+  onRemoveFromCollection?: (strategyId: number) => void;
 }
 
-export function StrategyList({ items, isLoading, search, onSetStatus }: StrategyListProps) {
+export function StrategyList({
+  items,
+  isLoading,
+  search,
+  onSetStatus,
+  onRemoveFromCollection,
+}: StrategyListProps) {
   if (isLoading) {
     return <p className="px-1 py-6 text-sm text-muted">Cargando biblioteca…</p>;
   }
@@ -36,6 +43,11 @@ export function StrategyList({ items, isLoading, search, onSetStatus }: Strategy
           onSetStatus={
             onSetStatus
               ? (status) => onSetStatus(item.strategy.id, status)
+              : undefined
+          }
+          onRemoveFromCollection={
+            onRemoveFromCollection
+              ? () => onRemoveFromCollection(item.strategy.id)
               : undefined
           }
         />

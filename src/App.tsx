@@ -10,13 +10,21 @@ import { SearchBar } from "./components/SearchBar";
 import { Sidebar } from "./components/Sidebar";
 import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
-import type { Strategy, StrategyListItem, StrategyStatus, VirtualFolder } from "./types";
+import type {
+  Collection,
+  Strategy,
+  StrategyListItem,
+  StrategyStatus,
+  VirtualFolder,
+} from "./types";
 
 export default function App() {
   const queryClient = useQueryClient();
   const search = useUiStore((s) => s.search);
   const folderId = useUiStore((s) => s.folderId);
+  const collectionId = useUiStore((s) => s.collectionId);
   const setFolderId = useUiStore((s) => s.setFolderId);
+  const setCollectionId = useUiStore((s) => s.setCollectionId);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
@@ -33,16 +41,24 @@ export default function App() {
     queryFn: api.listSourceFolders,
   });
 
+  const collectionsQuery = useQuery({
+    queryKey: ["collections"],
+    queryFn: api.listCollections,
+  });
+
   const strategiesQuery = useQuery({
-    queryKey: ["strategies", folderId, debouncedSearch],
+    queryKey: ["strategies", collectionId, folderId, debouncedSearch],
     queryFn: () =>
-      api.listStrategies({ folderId, search: debouncedSearch }),
+      collectionId != null
+        ? api.listCollectionStrategies(collectionId, { search: debouncedSearch })
+        : api.listStrategies({ folderId, search: debouncedSearch }),
   });
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["strategies"] });
     queryClient.invalidateQueries({ queryKey: ["virtual_folders"] });
     queryClient.invalidateQueries({ queryKey: ["source_folders"] });
+    queryClient.invalidateQueries({ queryKey: ["collections"] });
   };
 
   const addFolderMutation = useMutation({
@@ -75,6 +91,18 @@ export default function App() {
     onSuccess: invalidateAll,
   });
 
+  const addToCollectionMutation = useMutation({
+    mutationFn: ({ collectionId, strategyId }: { collectionId: number; strategyId: number }) =>
+      api.addStrategyToCollection(collectionId, strategyId),
+    onSuccess: invalidateAll,
+  });
+
+  const removeFromCollectionMutation = useMutation({
+    mutationFn: ({ collectionId, strategyId }: { collectionId: number; strategyId: number }) =>
+      api.removeStrategyFromCollection(collectionId, strategyId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["strategies"] }),
+  });
+
   const statusMutation = useMutation({
     mutationFn: ({ strategyId, status }: { strategyId: number; status: StrategyStatus }) =>
       api.setStrategyStatus(strategyId, status),
@@ -89,16 +117,28 @@ export default function App() {
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveDrag(null);
     const strategyId = event.active.data.current?.strategyId as number | undefined;
-    const to = event.over?.data.current?.folderId as number | null | undefined;
-    if (strategyId == null || to === undefined) return;
-    moveMutation.mutate({ strategyId, to });
+    if (strategyId == null) return;
+
+    const over = event.over?.data.current ?? {};
+    const collection = over.collectionId as number | undefined;
+    const folder = over.folderId as number | null | undefined;
+
+    if (collection !== undefined) {
+      addToCollectionMutation.mutate({ collectionId: collection, strategyId });
+    } else if (folder !== undefined) {
+      moveMutation.mutate({ strategyId, to: folder });
+    }
   };
 
   const folders: VirtualFolder[] = virtualFoldersQuery.data ?? [];
+  const collections: Collection[] = collectionsQuery.data ?? [];
   const folderName = useMemo(() => {
+    if (collectionId != null) {
+      return collections.find((c) => c.id === collectionId)?.name ?? "Colección";
+    }
     if (folderId === null) return "Unorganized";
     return folders.find((f) => f.id === folderId)?.name ?? "Carpeta";
-  }, [folders, folderId]);
+  }, [folders, collections, folderId, collectionId]);
 
   const items: StrategyListItem[] = strategiesQuery.data ?? [];
 
@@ -122,9 +162,12 @@ export default function App() {
         <div className="flex min-h-0 flex-1">
           <Sidebar
             folders={folders}
+            collections={collections}
             sourceFolders={sourceFoldersQuery.data ?? []}
             selectedFolderId={folderId}
+            selectedCollectionId={collectionId}
             onSelectFolder={setFolderId}
+            onSelectCollection={setCollectionId}
             onCreateFolder={(name, parentId) =>
               api.createVirtualFolder(name, parentId).then(() => invalidateAll())
             }
@@ -134,6 +177,16 @@ export default function App() {
             onDeleteFolder={(folderId) =>
               api.deleteVirtualFolder(folderId).then(() => {
                 if (useUiStore.getState().folderId === folderId) setFolderId(null);
+                invalidateAll();
+              })
+            }
+            onCreateCollection={(name) => api.createCollection(name).then(() => invalidateAll())}
+            onRenameCollection={(collectionId, name) =>
+              api.renameCollection(collectionId, name).then(() => invalidateAll())
+            }
+            onDeleteCollection={(collectionId) =>
+              api.deleteCollection(collectionId).then(() => {
+                if (useUiStore.getState().collectionId === collectionId) setCollectionId(null);
                 invalidateAll();
               })
             }
@@ -165,6 +218,12 @@ export default function App() {
               search={debouncedSearch}
               onSetStatus={(strategyId, status) =>
                 statusMutation.mutate({ strategyId, status })
+              }
+              onRemoveFromCollection={
+                collectionId != null
+                  ? (strategyId) =>
+                      removeFromCollectionMutation.mutate({ collectionId, strategyId })
+                  : undefined
               }
             />
           </main>

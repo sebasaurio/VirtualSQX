@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    SourceFolderRepository, StrategyListItem, StrategyRepository, VirtualFolderRepository,
+    CollectionRepository, SourceFolderRepository, StrategyListItem, StrategyRepository,
+    VirtualFolderRepository,
 };
+use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Direction, FileHash, Strategy, StrategyStatus};
 use sqx_domain::virtual_folder::VirtualFolder;
@@ -310,6 +312,42 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         )?;
         Ok(())
     }
+
+    fn list_in_collection(
+        &self,
+        collection_id: i64,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>> {
+        let mut sql = String::from(
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, sf.folder_id \
+             FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             WHERE EXISTS (SELECT 1 FROM strategy_collections sc WHERE sc.strategy_id = s.id AND sc.collection_id = ?1)",
+        );
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        params.push(Box::new(collection_id));
+
+        if let Some(st) = status {
+            sql.push_str(" AND s.status = ?");
+            params.push(Box::new(st.as_str().to_string()));
+        }
+        if let Some(q) = search {
+            if !q.trim().is_empty() {
+                sql.push_str(" AND (s.display_name LIKE ? OR s.file_name LIKE ? OR s.symbol LIKE ? OR s.timeframe LIKE ?)");
+                let like = format!("%{}%", q.trim());
+                for _ in 0..4 {
+                    params.push(Box::new(like.clone()));
+                }
+            }
+        }
+        sql.push_str(" ORDER BY s.last_seen_at DESC");
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
@@ -451,6 +489,98 @@ impl VirtualFolderRepository for SqliteVirtualFolderRepository<'_> {
         )?;
         let mut rows = stmt.query_map([id], row_to_virtual_folder)?;
         Ok(rows.next().transpose()?)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Repositorio de colecciones
+// ---------------------------------------------------------------------------
+
+pub struct SqliteCollectionRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteCollectionRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection> {
+    Ok(Collection {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        icon: row.get(2)?,
+        sort_order: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+impl CollectionRepository for SqliteCollectionRepository<'_> {
+    fn insert(&mut self, collection: &Collection) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO collections (name, icon, sort_order, created_at) VALUES (?1,?2,?3,?4)",
+            rusqlite::params![
+                collection.name,
+                collection.icon,
+                collection.sort_order,
+                collection.created_at,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn update(&mut self, collection: &Collection) -> Result<()> {
+        self.conn.execute(
+            "UPDATE collections SET name=?1, icon=?2, sort_order=?3 WHERE id=?4",
+            rusqlite::params![
+                collection.name,
+                collection.icon,
+                collection.sort_order,
+                collection.id
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn delete(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM collections WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+
+    fn list(&self) -> Result<Vec<Collection>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, icon, sort_order, created_at FROM collections ORDER BY sort_order, id",
+        )?;
+        let rows = stmt.query_map([], row_to_collection)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn get(&self, id: i64) -> Result<Option<Collection>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, icon, sort_order, created_at FROM collections WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map([id], row_to_collection)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn add_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO strategy_collections (collection_id, strategy_id) VALUES (?1, ?2)",
+            rusqlite::params![collection_id, strategy_id],
+        )?;
+        Ok(())
+    }
+
+    fn remove_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM strategy_collections WHERE collection_id = ?1 AND strategy_id = ?2",
+            rusqlite::params![collection_id, strategy_id],
+        )?;
+        Ok(())
     }
 }
 
@@ -612,6 +742,68 @@ mod tests {
             let repo = SqliteStrategyRepository::new(store.conn());
             let items = list_strategy_items(&repo, None, None, None).unwrap();
             assert_eq!(items.len(), 1);
+        }
+    }
+
+    #[test]
+    fn collection_roundtrip() {
+        use sqx_application::use_cases::{
+            add_strategy_to_collection, create_collection, list_collection_strategies,
+            list_collections, remove_strategy_from_collection,
+        };
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let strategy = Strategy {
+            id: 0,
+            file_path: "C:\\SQX\\s.sqx".to_string(),
+            file_name: "s.sqx".to_string(),
+            display_name: "S1".to_string(),
+            symbol: Some("X".to_string()),
+            timeframe: Some("H1".to_string()),
+            direction: Some(Direction::Long),
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+        };
+        let sid = {
+            let mut repo = SqliteStrategyRepository::new(store.conn());
+            repo.insert(&strategy).unwrap()
+        };
+
+        let col = {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            create_collection(&mut repo, "Favoritos", None).unwrap()
+        };
+
+        {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            add_strategy_to_collection(&mut repo, col.id, sid).unwrap();
+            add_strategy_to_collection(&mut repo, col.id, sid).unwrap(); // idempotente
+        }
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            let items = list_collection_strategies(&repo, col.id, None, None).unwrap();
+            assert_eq!(items.len(), 1);
+        }
+        {
+            let mut repo = SqliteCollectionRepository::new(store.conn());
+            remove_strategy_from_collection(&mut repo, col.id, sid).unwrap();
+        }
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            assert!(list_collection_strategies(&repo, col.id, None, None)
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                list_collections(&SqliteCollectionRepository::new(store.conn()))
+                    .unwrap()
+                    .len(),
+                1
+            );
         }
     }
 }

@@ -1,5 +1,5 @@
 import { useDraggable } from "@dnd-kit/core";
-import { Check, ChevronDown, GripVertical } from "lucide-react";
+import { Check, ChevronDown, GripVertical, X } from "lucide-react";
 import { useState } from "react";
 import type { Strategy, StrategyStatus } from "../types";
 
@@ -38,9 +38,10 @@ function formatSize(bytes: number | null): string | null {
 interface StrategyCardProps {
   strategy: Strategy;
   onSetStatus?: (status: StrategyStatus) => void;
+  onRemoveFromCollection?: () => void;
 }
 
-export function StrategyCard({ strategy, onSetStatus }: StrategyCardProps) {
+export function StrategyCard({ strategy, onSetStatus, onRemoveFromCollection }: StrategyCardProps) {
   const meta = [strategy.symbol, strategy.timeframe, strategy.direction && DIRECTION_LABEL[strategy.direction]]
     .filter(Boolean)
     .join(" · ");
@@ -85,6 +86,16 @@ export function StrategyCard({ strategy, onSetStatus }: StrategyCardProps) {
           {size && <span className="shrink-0">{size}</span>}
         </div>
       </div>
+
+      {onRemoveFromCollection && (
+        <button
+          className="shrink-0 rounded p-1 text-muted transition hover:bg-red-400/10 hover:text-red-400"
+          title="Quitar de la colección"
+          onClick={onRemoveFromCollection}
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
 
       <div className="relative shrink-0">
         <button

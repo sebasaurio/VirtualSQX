@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  Collection,
   ScanSummary,
   SourceFolder,
   StrategyListItem,
@@ -55,6 +56,33 @@ export const api = {
 
   deleteVirtualFolder: (folderId: number) =>
     call<void>("delete_virtual_folder", { folderId }),
+
+  listCollections: () => call<Collection[]>("list_collections"),
+
+  createCollection: (name: string, icon: string | null = null) =>
+    call<Collection>("create_collection", { name, icon }),
+
+  renameCollection: (collectionId: number, name: string) =>
+    call<Collection>("rename_collection", { collectionId, name }),
+
+  deleteCollection: (collectionId: number) =>
+    call<void>("delete_collection", { collectionId }),
+
+  addStrategyToCollection: (collectionId: number, strategyId: number) =>
+    call<void>("add_strategy_to_collection", { collectionId, strategyId }),
+
+  removeStrategyFromCollection: (collectionId: number, strategyId: number) =>
+    call<void>("remove_strategy_from_collection", { collectionId, strategyId }),
+
+  listCollectionStrategies: (
+    collectionId: number,
+    opts: { status?: StrategyStatus; search?: string } = {},
+  ) =>
+    call<StrategyListItem[]>("list_collection_strategies", {
+      collectionId,
+      status: opts.status ?? null,
+      search: opts.search?.length ? opts.search : null,
+    }),
 
   /** Abre el diálogo nativo para elegir una carpeta física. */
   async pickFolder(): Promise<string | null> {

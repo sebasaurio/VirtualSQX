@@ -7,12 +7,13 @@ use std::sync::Mutex;
 
 use sqx_application::ports::{SourceFolderRepository, StrategyListItem};
 use sqx_application::use_cases::{self, ScanSummary};
+use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::StrategyStatus;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
-    Sha256Hasher, SqliteSourceFolderRepository, SqliteStore, SqliteStrategyRepository,
-    SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
+    Sha256Hasher, SqliteCollectionRepository, SqliteSourceFolderRepository, SqliteStore,
+    SqliteStrategyRepository, SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
 };
 use sqx_shared::Result;
 use tauri::State;
@@ -140,6 +141,84 @@ fn list_virtual_folders(state: State<'_, AppState>) -> Result<Vec<VirtualFolder>
     use_cases::list_virtual_folders(&repo)
 }
 
+/// Lista todas las colecciones.
+#[tauri::command]
+fn list_collections(state: State<'_, AppState>) -> Result<Vec<Collection>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::list_collections(&repo)
+}
+
+/// Crea una colección.
+#[tauri::command]
+fn create_collection(
+    state: State<'_, AppState>,
+    name: String,
+    icon: Option<String>,
+) -> Result<Collection> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::create_collection(&mut repo, &name, icon.as_deref())
+}
+
+/// Renombra una colección.
+#[tauri::command]
+fn rename_collection(
+    state: State<'_, AppState>,
+    collection_id: i64,
+    name: String,
+) -> Result<Collection> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::rename_collection(&mut repo, collection_id, &name)
+}
+
+/// Elimina una colección (no toca las estrategias).
+#[tauri::command]
+fn delete_collection(state: State<'_, AppState>, collection_id: i64) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::delete_collection(&mut repo, collection_id)
+}
+
+/// Añade una estrategia a una colección.
+#[tauri::command]
+fn add_strategy_to_collection(
+    state: State<'_, AppState>,
+    collection_id: i64,
+    strategy_id: i64,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::add_strategy_to_collection(&mut repo, collection_id, strategy_id)
+}
+
+/// Quita una estrategia de una colección.
+#[tauri::command]
+fn remove_strategy_from_collection(
+    state: State<'_, AppState>,
+    collection_id: i64,
+    strategy_id: i64,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCollectionRepository::new(store.conn());
+    use_cases::remove_strategy_from_collection(&mut repo, collection_id, strategy_id)
+}
+
+/// Lista las estrategias de una colección.
+#[tauri::command]
+fn list_collection_strategies(
+    state: State<'_, AppState>,
+    collection_id: i64,
+    status: Option<String>,
+    search: Option<String>,
+) -> Result<Vec<StrategyListItem>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    let parsed_status = status.as_deref().and_then(parse_status_from_str);
+    use_cases::list_collection_strategies(&repo, collection_id, parsed_status, search.as_deref())
+}
+
 fn parse_status_from_str(raw: &str) -> Option<StrategyStatus> {
     match raw {
         "CANDIDATE" => Some(StrategyStatus::Candidate),
@@ -183,6 +262,13 @@ pub fn run() {
             rename_virtual_folder,
             delete_virtual_folder,
             list_virtual_folders,
+            list_collections,
+            create_collection,
+            rename_collection,
+            delete_collection,
+            add_strategy_to_collection,
+            remove_strategy_from_collection,
+            list_collection_strategies,
             app_data_path
         ])
         .run(tauri::generate_context!())

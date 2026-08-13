@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Strategy, StrategyMetadata, StrategyStatus};
 use sqx_domain::virtual_folder::VirtualFolder;
@@ -28,6 +29,13 @@ pub trait StrategyRepository {
         status: Option<StrategyStatus>,
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>>;
+    /// Lista estrategias (con su carpeta virtual) que pertenecen a una colección.
+    fn list_in_collection(
+        &self,
+        collection_id: i64,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>>;
     /// Asigna la estrategia a una carpeta virtual (`None` = Unorganized).
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
     /// Actualiza el estado definido por el usuario.
@@ -48,6 +56,17 @@ pub trait VirtualFolderRepository {
     fn delete(&mut self, id: i64) -> Result<()>;
     fn list(&self) -> Result<Vec<VirtualFolder>>;
     fn get(&self, id: i64) -> Result<Option<VirtualFolder>>;
+}
+
+/// Acceso a la persistencia de colecciones y sus estrategias.
+pub trait CollectionRepository {
+    fn insert(&mut self, collection: &Collection) -> Result<i64>;
+    fn update(&mut self, collection: &Collection) -> Result<()>;
+    fn delete(&mut self, id: i64) -> Result<()>;
+    fn list(&self) -> Result<Vec<Collection>>;
+    fn get(&self, id: i64) -> Result<Option<Collection>>;
+    fn add_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()>;
+    fn remove_strategy(&mut self, collection_id: i64, strategy_id: i64) -> Result<()>;
 }
 
 /// Acceso a la persistencia de carpetas fuente.
