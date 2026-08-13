@@ -1,9 +1,15 @@
 import { DndContext } from "@dnd-kit/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Strategy } from "../../types";
 import { StrategyCard } from "../StrategyCard";
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
 
 const base: Strategy = {
   id: 1,
@@ -23,12 +29,13 @@ const base: Strategy = {
 };
 
 describe("StrategyCard", () => {
-  const renderCard = (strategy: Strategy) =>
-    render(
-      <DndContext>
-        <StrategyCard strategy={strategy} tags={[]} allTags={[]} />
-      </DndContext>,
-    );
+  const wrap = (node: ReactNode) => (
+    <QueryClientProvider client={queryClient}>
+      <DndContext>{node}</DndContext>
+    </QueryClientProvider>
+  );
+
+  const renderCard = (strategy: Strategy) => render(wrap(<StrategyCard strategy={strategy} tags={[]} allTags={[]} />));
 
   it("muestra nombre, metadatos y estado", () => {
     renderCard(base);
@@ -51,9 +58,7 @@ describe("StrategyCard", () => {
 
   it("muestra los tags de la estrategia", () => {
     render(
-      <DndContext>
-        <StrategyCard strategy={base} tags={["martingale", "grid"]} allTags={[]} />
-      </DndContext>,
+      wrap(<StrategyCard strategy={base} tags={["martingale", "grid"]} allTags={[]} />),
     );
     expect(screen.getByText("#martingale")).toBeInTheDocument();
     expect(screen.getByText("#grid")).toBeInTheDocument();
@@ -63,9 +68,9 @@ describe("StrategyCard", () => {
     const user = userEvent.setup();
     const onSetStatus = vi.fn();
     render(
-      <DndContext>
-        <StrategyCard strategy={base} tags={[]} allTags={[]} onSetStatus={onSetStatus} />
-      </DndContext>,
+      wrap(
+        <StrategyCard strategy={base} tags={[]} allTags={[]} onSetStatus={onSetStatus} />,
+      ),
     );
 
     await user.click(screen.getByTitle("Cambiar estado"));

@@ -173,6 +173,22 @@ pub trait FileSystemPort {
     fn meta(&self, path: &Path) -> Result<ScanFileMeta>;
 }
 
+/// Entrada del historial de una estrategia.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct StrategyHistoryEntry {
+    pub id: i64,
+    pub strategy_id: i64,
+    pub action: String,
+    pub detail: Option<String>,
+    pub created_at: i64,
+}
+
+/// Acceso a la persistencia del historial de estrategias.
+pub trait StrategyHistoryRepository {
+    fn add(&mut self, strategy_id: i64, action: &str, detail: Option<&str>) -> Result<()>;
+    fn list_for_strategy(&self, strategy_id: i64) -> Result<Vec<StrategyHistoryEntry>>;
+}
+
 /// Cálculo de hashes (SHA-256 en producción).
 pub trait HasherPort {
     fn sha256_hex(&self, bytes: &[u8]) -> String;

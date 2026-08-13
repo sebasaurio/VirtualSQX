@@ -9,6 +9,7 @@ import type {
   LibraryStats,
   ScanSummary,
   SourceFolder,
+  StrategyHistoryEntry,
   StrategyListItem,
   StrategyStatus,
   Tag,
@@ -113,6 +114,9 @@ export const api = {
     call<void>("delete_virtual_folder", { folderId }),
 
   listCollections: () => call<Collection[]>("list_collections"),
+
+  listStrategyHistory: (strategyId: number) =>
+    call<StrategyHistoryEntry[]>("list_strategy_history", { strategyId }),
 
   createCollection: (name: string, icon: string | null = null) =>
     call<Collection>("create_collection", { name, icon }),

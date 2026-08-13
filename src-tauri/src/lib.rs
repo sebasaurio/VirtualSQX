@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use sqx_application::ports::{
-    DuplicateGroup, FolderWatcherPort, LibraryStats, SourceFolderRepository, StrategyListItem,
+    CollectionRepository, DuplicateGroup, FolderWatcherPort, LibraryStats, SourceFolderRepository,
+    StrategyListItem, StrategyRepository, VirtualFolderRepository,
 };
 use sqx_application::use_cases::{self, ScanSummary};
 use sqx_domain::collections::Collection;
@@ -17,8 +18,9 @@ use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
     containing_folder, NotifyFolderWatcher, Sha256Hasher, SqliteCollectionRepository,
-    SqliteSourceFolderRepository, SqliteStore, SqliteStrategyRepository, SqliteTagRepository,
-    SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
+    SqliteSourceFolderRepository, SqliteStore, SqliteStrategyHistoryRepository,
+    SqliteStrategyRepository, SqliteTagRepository, SqliteVirtualFolderRepository, SqxParserImpl,
+    WindowsFileSystem,
 };
 use sqx_shared::Result;
 use tauri::{Emitter, Manager, State};
@@ -258,6 +260,38 @@ fn is_watching(state: State<'_, AppState>) -> Result<bool> {
     Ok(state.watcher.lock().unwrap().is_some())
 }
 
+/// Registra un evento de historial para una estrategia. Ignora errores
+/// (el historial nunca debe romper la operación principal).
+fn record_history(store: &mut SqliteStore, strategy_id: i64, action: &str, detail: Option<&str>) {
+    let mut repo = SqliteStrategyHistoryRepository::new(store.conn());
+    let _ = use_cases::add_strategy_history(&mut repo, strategy_id, action, detail);
+}
+
+/// Devuelve el nombre de una carpeta virtual (o el texto dado si no existe).
+fn folder_name(store: &mut SqliteStore, folder_id: Option<i64>) -> String {
+    match folder_id {
+        Some(id) => {
+            let repo = SqliteVirtualFolderRepository::new(store.conn());
+            repo.get(id)
+                .ok()
+                .flatten()
+                .map(|f| f.name)
+                .unwrap_or_else(|| id.to_string())
+        }
+        None => "Unorganized".to_string(),
+    }
+}
+
+/// Devuelve el nombre de una colección (o el texto dado si no existe).
+fn collection_name(store: &mut SqliteStore, collection_id: i64) -> String {
+    let repo = SqliteCollectionRepository::new(store.conn());
+    repo.get(collection_id)
+        .ok()
+        .flatten()
+        .map(|c| c.name)
+        .unwrap_or_else(|| collection_id.to_string())
+}
+
 /// Mueve una estrategia a una carpeta virtual (o a Unorganized con `None`).
 #[tauri::command]
 fn move_strategy_to_folder(
@@ -266,8 +300,13 @@ fn move_strategy_to_folder(
     folder_id: Option<i64>,
 ) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteStrategyRepository::new(store.conn());
-    use_cases::move_strategy_to_folder(&mut repo, strategy_id, folder_id)
+    {
+        let mut repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::move_strategy_to_folder(&mut repo, strategy_id, folder_id)?;
+    }
+    let name = folder_name(&mut store, folder_id);
+    record_history(&mut store, strategy_id, "folder", Some(&name));
+    Ok(())
 }
 
 /// Cambia el estado definido por el usuario de una estrategia.
@@ -276,16 +315,24 @@ fn set_strategy_status(state: State<'_, AppState>, strategy_id: i64, status: Str
     let parsed = parse_status_from_str(&status)
         .ok_or_else(|| sqx_shared::Error::Message(format!("invalid status {status}")))?;
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteStrategyRepository::new(store.conn());
-    use_cases::set_strategy_status(&mut repo, strategy_id, parsed)
+    {
+        let mut repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::set_strategy_status(&mut repo, strategy_id, parsed)?;
+    }
+    record_history(&mut store, strategy_id, "status", Some(&status));
+    Ok(())
 }
 
 /// Guarda las notas libres del usuario sobre una estrategia.
 #[tauri::command]
 fn set_strategy_notes(state: State<'_, AppState>, strategy_id: i64, notes: String) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteStrategyRepository::new(store.conn());
-    use_cases::set_strategy_notes(&mut repo, strategy_id, &notes)
+    {
+        let mut repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::set_strategy_notes(&mut repo, strategy_id, &notes)?;
+    }
+    record_history(&mut store, strategy_id, "notes", None);
+    Ok(())
 }
 
 /// Cambia el estado de varias estrategias de una vez.
@@ -298,8 +345,14 @@ fn set_status_batch(
     let parsed = parse_status_from_str(&status)
         .ok_or_else(|| sqx_shared::Error::Message(format!("invalid status {status}")))?;
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteStrategyRepository::new(store.conn());
-    use_cases::set_status_batch(&mut repo, &strategy_ids, parsed)
+    {
+        let mut repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::set_status_batch(&mut repo, &strategy_ids, parsed)?;
+    }
+    for id in &strategy_ids {
+        record_history(&mut store, *id, "status", Some(&status));
+    }
+    Ok(())
 }
 
 /// Mueve varias estrategias a una carpeta virtual (`None` = Unorganized).
@@ -310,8 +363,15 @@ fn move_strategies_to_folder(
     folder_id: Option<i64>,
 ) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteStrategyRepository::new(store.conn());
-    use_cases::move_strategies_to_folder(&mut repo, &strategy_ids, folder_id)
+    {
+        let mut repo = SqliteStrategyRepository::new(store.conn());
+        use_cases::move_strategies_to_folder(&mut repo, &strategy_ids, folder_id)?;
+    }
+    let name = folder_name(&mut store, folder_id);
+    for id in &strategy_ids {
+        record_history(&mut store, *id, "folder", Some(&name));
+    }
+    Ok(())
 }
 
 /// Crea una carpeta virtual.
@@ -418,8 +478,13 @@ fn add_strategy_to_collection(
     strategy_id: i64,
 ) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteCollectionRepository::new(store.conn());
-    use_cases::add_strategy_to_collection(&mut repo, collection_id, strategy_id)
+    {
+        let mut repo = SqliteCollectionRepository::new(store.conn());
+        use_cases::add_strategy_to_collection(&mut repo, collection_id, strategy_id)?;
+    }
+    let name = collection_name(&mut store, collection_id);
+    record_history(&mut store, strategy_id, "collection_add", Some(&name));
+    Ok(())
 }
 
 /// Quita una estrategia de una colección.
@@ -430,8 +495,13 @@ fn remove_strategy_from_collection(
     strategy_id: i64,
 ) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteCollectionRepository::new(store.conn());
-    use_cases::remove_strategy_from_collection(&mut repo, collection_id, strategy_id)
+    {
+        let mut repo = SqliteCollectionRepository::new(store.conn());
+        use_cases::remove_strategy_from_collection(&mut repo, collection_id, strategy_id)?;
+    }
+    let name = collection_name(&mut store, collection_id);
+    record_history(&mut store, strategy_id, "collection_remove", Some(&name));
+    Ok(())
 }
 
 /// Lista las estrategias de una colección.
@@ -460,8 +530,12 @@ fn list_tags(state: State<'_, AppState>) -> Result<Vec<Tag>> {
 #[tauri::command]
 fn add_tag_to_strategy(state: State<'_, AppState>, strategy_id: i64, name: String) -> Result<Tag> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteTagRepository::new(store.conn());
-    use_cases::add_tag_to_strategy(&mut repo, strategy_id, &name)
+    let tag = {
+        let mut repo = SqliteTagRepository::new(store.conn());
+        use_cases::add_tag_to_strategy(&mut repo, strategy_id, &name)?
+    };
+    record_history(&mut store, strategy_id, "tag_add", Some(&name));
+    Ok(tag)
 }
 
 /// Quita un tag de una estrategia (no borra el tag).
@@ -472,8 +546,12 @@ fn remove_tag_from_strategy(
     name: String,
 ) -> Result<()> {
     let mut store = state.store.lock().unwrap();
-    let mut repo = SqliteTagRepository::new(store.conn());
-    use_cases::remove_tag_from_strategy(&mut repo, strategy_id, &name)
+    {
+        let mut repo = SqliteTagRepository::new(store.conn());
+        use_cases::remove_tag_from_strategy(&mut repo, strategy_id, &name)?;
+    }
+    record_history(&mut store, strategy_id, "tag_remove", Some(&name));
+    Ok(())
 }
 
 /// Elimina un tag globalmente.
@@ -503,8 +581,17 @@ fn list_tag_strategies(
 fn open_strategy_file(state: State<'_, AppState>, file_path: String) -> Result<()> {
     {
         let mut store = state.store.lock().unwrap();
-        let mut repo = SqliteStrategyRepository::new(store.conn());
-        use_cases::mark_strategy_seen(&mut repo, &file_path)?;
+        let id = {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            repo.by_path(&file_path)?.map(|s| s.id)
+        };
+        if let Some(id) = id {
+            {
+                let mut repo = SqliteStrategyRepository::new(store.conn());
+                use_cases::mark_strategy_seen(&mut repo, &file_path)?;
+            }
+            record_history(&mut store, id, "seen", None);
+        }
     }
     let output = std::process::Command::new("cmd")
         .arg("/C")
@@ -514,6 +601,17 @@ fn open_strategy_file(state: State<'_, AppState>, file_path: String) -> Result<(
         .spawn()?;
     drop(output);
     Ok(())
+}
+
+/// Lista el historial de una estrategia (más reciente primero).
+#[tauri::command]
+fn list_strategy_history(
+    state: State<'_, AppState>,
+    strategy_id: i64,
+) -> Result<Vec<sqx_application::ports::StrategyHistoryEntry>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyHistoryRepository::new(store.conn());
+    use_cases::list_strategy_history(&repo, strategy_id)
 }
 
 /// Lista las estrategias vistas más recientemente.
@@ -758,6 +856,7 @@ pub fn run() {
             delete_tag,
             list_tag_strategies,
             open_strategy_file,
+            list_strategy_history,
             list_recent_strategies,
             library_counts,
             list_orphan_strategies,

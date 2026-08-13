@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { Strategy, StrategyStatus } from "../types";
+import { HistoryButton } from "./HistoryPopover";
 
 const STATUS_STYLES: Record<StrategyStatus, string> = {
   UNORGANIZED: "bg-surface-2 text-muted border-border",
@@ -134,6 +135,7 @@ export function StrategyListRow({
             <ExternalLink className="h-3.5 w-3.5" />
           </button>
         )}
+        <HistoryButton strategyId={strategy.id} />
         <div className="relative">
           <button
             onClick={() => onSetStatus && setMenuOpen((o) => !o)}

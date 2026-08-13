@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { Strategy, StrategyStatus, Tag } from "../types";
+import { HistoryButton } from "./HistoryPopover";
 
 const STATUS_STYLES: Record<StrategyStatus, string> = {
   UNORGANIZED: "bg-surface-2 text-muted border-border",
@@ -300,6 +301,7 @@ export function StrategyCard({
               <ExternalLink className="h-3 w-3" />
             </button>
           )}
+          <HistoryButton strategyId={strategy.id} />
         </div>
       </div>
 

@@ -15,8 +15,8 @@ use sqx_shared::{Error, Result};
 
 use crate::ports::{
     CollectionCount, CollectionRepository, FileSystemPort, FolderCount, HasherPort, LibraryStats,
-    SourceFolderRepository, SqxParser, StrategyListItem, StrategyRepository, TagRepository,
-    VirtualFolderRepository,
+    SourceFolderRepository, SqxParser, StrategyHistoryEntry, StrategyHistoryRepository,
+    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -490,6 +490,24 @@ pub fn remove_strategies_by_path_prefix<R: StrategyRepository>(
     Ok(removed)
 }
 
+/// Registra un evento en el historial de una estrategia.
+pub fn add_strategy_history<H: StrategyHistoryRepository>(
+    repo: &mut H,
+    strategy_id: i64,
+    action: &str,
+    detail: Option<&str>,
+) -> Result<()> {
+    repo.add(strategy_id, action, detail)
+}
+
+/// Lista el historial de una estrategia (más reciente primero).
+pub fn list_strategy_history<H: StrategyHistoryRepository>(
+    repo: &H,
+    strategy_id: i64,
+) -> Result<Vec<StrategyHistoryEntry>> {
+    repo.list_for_strategy(strategy_id)
+}
+
 /// Elimina todos los registros de estrategias con estado `UNORGANIZED`.
 /// Devuelve cuántas se borraron. No toca los archivos físicos.
 pub fn remove_unorganized_strategies<R: StrategyRepository>(repo: &mut R) -> Result<usize> {
@@ -953,6 +971,44 @@ mod tests {
         }
     }
 
+    struct MemHistoryRepo {
+        entries: Vec<StrategyHistoryEntry>,
+        next_id: i64,
+    }
+
+    impl MemHistoryRepo {
+        fn new() -> Self {
+            Self {
+                entries: Vec::new(),
+                next_id: 1,
+            }
+        }
+    }
+
+    impl StrategyHistoryRepository for MemHistoryRepo {
+        fn add(&mut self, strategy_id: i64, action: &str, detail: Option<&str>) -> Result<()> {
+            self.entries.push(StrategyHistoryEntry {
+                id: self.next_id,
+                strategy_id,
+                action: action.to_string(),
+                detail: detail.map(|d| d.to_string()),
+                created_at: now_unix(),
+            });
+            self.next_id += 1;
+            Ok(())
+        }
+        fn list_for_strategy(&self, strategy_id: i64) -> Result<Vec<StrategyHistoryEntry>> {
+            let mut entries: Vec<_> = self
+                .entries
+                .iter()
+                .filter(|e| e.strategy_id == strategy_id)
+                .cloned()
+                .collect();
+            entries.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
+            Ok(entries)
+        }
+    }
+
     struct StubFs {
         files: Vec<(PathBuf, Vec<u8>)>,
     }
@@ -1106,6 +1162,25 @@ mod tests {
         assert_eq!(removed, 2);
         assert_eq!(repo.items.len(), 1);
         assert_eq!(repo.items[0].display_name, "c");
+    }
+
+    #[test]
+    fn strategy_history_roundtrip() {
+        let mut repo = MemHistoryRepo::new();
+        add_strategy_history(&mut repo, 7, "tag_add", Some("#premium")).unwrap();
+        add_strategy_history(&mut repo, 7, "folder", Some("Ideal")).unwrap();
+        add_strategy_history(&mut repo, 8, "status", Some("VALIDATED")).unwrap();
+
+        let h7 = list_strategy_history(&repo, 7).unwrap();
+        assert_eq!(h7.len(), 2);
+        // Más reciente primero.
+        assert_eq!(h7[0].action, "folder");
+        assert_eq!(h7[0].detail.as_deref(), Some("Ideal"));
+        assert_eq!(h7[1].action, "tag_add");
+
+        let h8 = list_strategy_history(&repo, 8).unwrap();
+        assert_eq!(h8.len(), 1);
+        assert_eq!(h8[0].action, "status");
     }
 
     #[test]

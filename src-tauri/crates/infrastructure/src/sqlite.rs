@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use sqx_application::ports::{
     CollectionCount, CollectionRepository, DuplicateGroup, FolderCount, LibraryStats,
-    SourceFolderRepository, StatusCount, StrategyListItem, StrategyRepository, TagRepository,
-    VirtualFolderRepository,
+    SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
+    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -21,6 +21,7 @@ use sqx_shared::{Error, Result};
 const MIGRATIONS: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/001_init.sql")),
     ("002_notes", include_str!("../migrations/002_notes.sql")),
+    ("003_history", include_str!("../migrations/003_history.sql")),
 ];
 
 /// Ruta de datos de la aplicación: `%APPDATA%/SQXOrganizer`.
@@ -951,6 +952,55 @@ impl TagRepository for SqliteTagRepository<'_> {
              WHERE st.strategy_id = ?1 ORDER BY t.name",
         )?;
         let rows = stmt.query_map([strategy_id], row_to_tag)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Historial de estrategias
+// ---------------------------------------------------------------------------
+
+pub struct SqliteStrategyHistoryRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteStrategyHistoryRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+fn row_to_history(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyHistoryEntry> {
+    Ok(StrategyHistoryEntry {
+        id: row.get(0)?,
+        strategy_id: row.get(1)?,
+        action: row.get(2)?,
+        detail: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+impl StrategyHistoryRepository for SqliteStrategyHistoryRepository<'_> {
+    fn add(&mut self, strategy_id: i64, action: &str, detail: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO strategy_history (strategy_id, action, detail, created_at) \
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                strategy_id,
+                action,
+                detail,
+                sqx_application::use_cases::now_unix()
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn list_for_strategy(&self, strategy_id: i64) -> Result<Vec<StrategyHistoryEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, strategy_id, action, detail, created_at FROM strategy_history \
+             WHERE strategy_id = ?1 ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([strategy_id], row_to_history)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }

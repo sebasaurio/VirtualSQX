@@ -103,3 +103,11 @@ export interface StrategyListItem {
   folder_id: number | null;
   tags: string[];
 }
+
+export interface StrategyHistoryEntry {
+  id: number;
+  strategy_id: number;
+  action: string;
+  detail: string | null;
+  created_at: number;
+}
