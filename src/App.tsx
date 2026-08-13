@@ -10,7 +10,7 @@ import { SearchBar } from "./components/SearchBar";
 import { Sidebar } from "./components/Sidebar";
 import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
-import type { Strategy, StrategyListItem, VirtualFolder } from "./types";
+import type { Strategy, StrategyListItem, StrategyStatus, VirtualFolder } from "./types";
 
 export default function App() {
   const queryClient = useQueryClient();
@@ -73,6 +73,12 @@ export default function App() {
     mutationFn: ({ strategyId, to }: { strategyId: number; to: number | null }) =>
       api.moveStrategyToFolder(strategyId, to),
     onSuccess: invalidateAll,
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({ strategyId, status }: { strategyId: number; status: StrategyStatus }) =>
+      api.setStrategyStatus(strategyId, status),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["strategies"] }),
   });
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -157,6 +163,9 @@ export default function App() {
               items={items}
               isLoading={strategiesQuery.isLoading}
               search={debouncedSearch}
+              onSetStatus={(strategyId, status) =>
+                statusMutation.mutate({ strategyId, status })
+              }
             />
           </main>
         </div>

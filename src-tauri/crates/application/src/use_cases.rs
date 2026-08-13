@@ -219,6 +219,15 @@ pub fn move_strategy_to_folder<R: StrategyRepository>(
     repo.set_folder(strategy_id, folder_id)
 }
 
+/// Cambia el estado definido por el usuario de una estrategia.
+pub fn set_strategy_status<R: StrategyRepository>(
+    repo: &mut R,
+    strategy_id: i64,
+    status: StrategyStatus,
+) -> Result<()> {
+    repo.set_status(strategy_id, status)
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -318,6 +327,12 @@ mod tests {
         }
         fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()> {
             self.folder_of.insert(strategy_id, folder_id);
+            Ok(())
+        }
+        fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()> {
+            if let Some(s) = self.items.iter_mut().find(|s| s.id == strategy_id) {
+                s.status = status;
+            }
             Ok(())
         }
     }

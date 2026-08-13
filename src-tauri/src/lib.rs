@@ -90,6 +90,16 @@ fn move_strategy_to_folder(
     use_cases::move_strategy_to_folder(&mut repo, strategy_id, folder_id)
 }
 
+/// Cambia el estado definido por el usuario de una estrategia.
+#[tauri::command]
+fn set_strategy_status(state: State<'_, AppState>, strategy_id: i64, status: String) -> Result<()> {
+    let parsed = parse_status_from_str(&status)
+        .ok_or_else(|| sqx_shared::Error::Message(format!("invalid status {status}")))?;
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::set_strategy_status(&mut repo, strategy_id, parsed)
+}
+
 /// Crea una carpeta virtual.
 #[tauri::command]
 fn create_virtual_folder(
@@ -137,7 +147,8 @@ fn parse_status_from_str(raw: &str) -> Option<StrategyStatus> {
         "VALIDATED" => Some(StrategyStatus::Validated),
         "REJECTED" => Some(StrategyStatus::Rejected),
         "ARCHIVED" => Some(StrategyStatus::Archived),
-        _ => Some(StrategyStatus::Unorganized),
+        "UNORGANIZED" => Some(StrategyStatus::Unorganized),
+        _ => None,
     }
 }
 
@@ -167,6 +178,7 @@ pub fn run() {
             scan_source_folder,
             list_strategies,
             move_strategy_to_folder,
+            set_strategy_status,
             create_virtual_folder,
             rename_virtual_folder,
             delete_virtual_folder,

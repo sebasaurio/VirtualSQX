@@ -298,6 +298,18 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         tx.commit()?;
         Ok(())
     }
+
+    fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()> {
+        self.conn.execute(
+            "UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![
+                status.as_str(),
+                sqx_application::use_cases::now_unix(),
+                strategy_id
+            ],
+        )?;
+        Ok(())
+    }
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {

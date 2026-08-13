@@ -42,6 +42,9 @@ export const api = {
   moveStrategyToFolder: (strategyId: number, folderId: number | null) =>
     call<void>("move_strategy_to_folder", { strategyId, folderId }),
 
+  setStrategyStatus: (strategyId: number, status: StrategyStatus) =>
+    call<void>("set_strategy_status", { strategyId, status }),
+
   listVirtualFolders: () => call<VirtualFolder[]>("list_virtual_folders"),
 
   createVirtualFolder: (name: string, parentId: number | null = null) =>

@@ -1,8 +1,9 @@
 import { useDraggable } from "@dnd-kit/core";
-import { GripVertical } from "lucide-react";
-import type { Strategy } from "../types";
+import { Check, ChevronDown, GripVertical } from "lucide-react";
+import { useState } from "react";
+import type { Strategy, StrategyStatus } from "../types";
 
-const STATUS_STYLES: Record<Strategy["status"], string> = {
+const STATUS_STYLES: Record<StrategyStatus, string> = {
   UNORGANIZED: "bg-surface-2 text-muted border-border",
   CANDIDATE: "bg-surface-2 text-accent border-accent/40",
   REVIEWING: "bg-surface-2 text-yellow-400 border-yellow-400/40",
@@ -10,6 +11,15 @@ const STATUS_STYLES: Record<Strategy["status"], string> = {
   REJECTED: "bg-surface-2 text-red-400 border-red-400/40",
   ARCHIVED: "bg-surface-2 text-muted border-border",
 };
+
+const STATUS_OPTIONS: StrategyStatus[] = [
+  "UNORGANIZED",
+  "CANDIDATE",
+  "REVIEWING",
+  "VALIDATED",
+  "REJECTED",
+  "ARCHIVED",
+];
 
 const DIRECTION_LABEL: Record<string, string> = {
   LONG: "Long",
@@ -25,12 +35,18 @@ function formatSize(bytes: number | null): string | null {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function StrategyCard({ strategy }: { strategy: Strategy }) {
+interface StrategyCardProps {
+  strategy: Strategy;
+  onSetStatus?: (status: StrategyStatus) => void;
+}
+
+export function StrategyCard({ strategy, onSetStatus }: StrategyCardProps) {
   const meta = [strategy.symbol, strategy.timeframe, strategy.direction && DIRECTION_LABEL[strategy.direction]]
     .filter(Boolean)
     .join(" · ");
 
   const size = formatSize(strategy.file_size);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `strategy-${strategy.id}`,
@@ -69,11 +85,40 @@ export function StrategyCard({ strategy }: { strategy: Strategy }) {
           {size && <span className="shrink-0">{size}</span>}
         </div>
       </div>
-      <span
-        className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_STYLES[strategy.status]}`}
-      >
-        {strategy.status}
-      </span>
+
+      <div className="relative shrink-0">
+        <button
+          onClick={() => onSetStatus && setMenuOpen((o) => !o)}
+          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
+            STATUS_STYLES[strategy.status]
+          } ${onSetStatus ? "cursor-pointer hover:brightness-125" : "cursor-default"}`}
+          title={onSetStatus ? "Cambiar estado" : strategy.status}
+        >
+          {strategy.status}
+          {onSetStatus && <ChevronDown className="h-3 w-3" />}
+        </button>
+
+        {menuOpen && (
+          <>
+            <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+            <div className="absolute right-0 top-8 z-20 w-40 rounded-md border border-border bg-surface-2 py-1 shadow-lg">
+              {STATUS_OPTIONS.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onSetStatus?.(s);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-foreground/80 transition hover:bg-surface hover:text-foreground"
+                >
+                  <span>{s}</span>
+                  {s === strategy.status && <Check className="h-3 w-3 text-accent" />}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -30,6 +30,8 @@ pub trait StrategyRepository {
     ) -> Result<Vec<StrategyListItem>>;
     /// Asigna la estrategia a una carpeta virtual (`None` = Unorganized).
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
+    /// Actualiza el estado definido por el usuario.
+    fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()>;
 }
 
 /// Estrategia con su ubicación virtual actual (DTO para la UI).

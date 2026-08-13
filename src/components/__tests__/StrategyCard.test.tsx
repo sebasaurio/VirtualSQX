@@ -1,6 +1,7 @@
 import { DndContext } from "@dnd-kit/core";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import type { Strategy } from "../../types";
 import { StrategyCard } from "../StrategyCard";
 
@@ -45,5 +46,19 @@ describe("StrategyCard", () => {
   it("oculta la línea de metadatos cuando no hay symbol/timeframe/direction", () => {
     renderCard({ ...base, symbol: null, timeframe: null, direction: null });
     expect(screen.queryByText(/· H4/)).not.toBeInTheDocument();
+  });
+
+  it("cambia de estado desde el dropdown", async () => {
+    const user = userEvent.setup();
+    const onSetStatus = vi.fn();
+    render(
+      <DndContext>
+        <StrategyCard strategy={base} onSetStatus={onSetStatus} />
+      </DndContext>,
+    );
+
+    await user.click(screen.getByTitle("Cambiar estado"));
+    await user.click(screen.getByRole("button", { name: /VALIDATED/ }));
+    expect(onSetStatus).toHaveBeenCalledWith("VALIDATED");
   });
 });
