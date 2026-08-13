@@ -7,6 +7,8 @@ import {
   GripVertical,
   MessageSquare,
   Plus,
+  Square,
+  SquareCheck,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -55,6 +57,10 @@ interface StrategyCardProps {
   onOpenFile?: () => void;
   onRevealFile?: () => void;
   onSetNotes?: (notes: string) => void;
+  /** Modo selección: muestra checkbox y permite elegir sin arrastrar. */
+  selectMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }
 
 export function StrategyCard({
@@ -68,6 +74,9 @@ export function StrategyCard({
   onOpenFile,
   onRevealFile,
   onSetNotes,
+  selectMode,
+  selected,
+  onToggleSelect,
 }: StrategyCardProps) {
   const meta = [strategy.symbol, strategy.timeframe, strategy.direction && DIRECTION_LABEL[strategy.direction]]
     .filter(Boolean)
@@ -101,10 +110,27 @@ export function StrategyCard({
     <div
       ref={setNodeRef}
       style={style}
+      onClick={selectMode ? onToggleSelect : undefined}
       className={`flex items-center gap-3 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5 transition ${
         isDragging ? "opacity-40" : "hover:border-accent/40"
-      }`}
+      } ${selectMode ? "cursor-pointer" : ""} ${selected ? "border-accent/60 bg-accent/5" : ""}`}
     >
+      {selectMode && (
+        <button
+          className="shrink-0 rounded p-0.5 text-muted transition hover:text-accent"
+          aria-label={selected ? "Deseleccionar" : "Seleccionar"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect?.();
+          }}
+        >
+          {selected ? (
+            <SquareCheck className="h-4 w-4 text-accent" />
+          ) : (
+            <Square className="h-4 w-4" />
+          )}
+        </button>
+      )}
       <button
         {...attributes}
         {...listeners}

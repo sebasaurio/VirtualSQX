@@ -70,6 +70,12 @@ export const api = {
   setStrategyNotes: (strategyId: number, notes: string) =>
     call<void>("set_strategy_notes", { strategyId, notes }),
 
+  setStatusBatch: (strategyIds: number[], status: StrategyStatus) =>
+    call<void>("set_status_batch", { strategyIds, status }),
+
+  moveStrategiesToFolder: (strategyIds: number[], folderId: number | null) =>
+    call<void>("move_strategies_to_folder", { strategyIds, folderId }),
+
   listVirtualFolders: () => call<VirtualFolder[]>("list_virtual_folders"),
 
   createVirtualFolder: (name: string, parentId: number | null = null) =>

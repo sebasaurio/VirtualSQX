@@ -240,6 +240,24 @@ pub fn set_strategy_notes<R: StrategyRepository>(
     repo.set_notes(strategy_id, notes)
 }
 
+/// Cambia el estado de varias estrategias de una vez.
+pub fn set_status_batch<R: StrategyRepository>(
+    repo: &mut R,
+    ids: &[i64],
+    status: StrategyStatus,
+) -> Result<()> {
+    repo.set_status_batch(ids, status)
+}
+
+/// Mueve varias estrategias a una carpeta virtual (`None` = Unorganized).
+pub fn move_strategies_to_folder<R: StrategyRepository>(
+    repo: &mut R,
+    ids: &[i64],
+    folder_id: Option<i64>,
+) -> Result<()> {
+    repo.move_strategies_to_folder(ids, folder_id)
+}
+
 // ---------------------------------------------------------------------------
 // Colecciones
 // ---------------------------------------------------------------------------
@@ -532,6 +550,18 @@ mod tests {
         fn set_notes(&mut self, strategy_id: i64, notes: &str) -> Result<()> {
             if let Some(s) = self.items.iter_mut().find(|s| s.id == strategy_id) {
                 s.notes = notes.to_string();
+            }
+            Ok(())
+        }
+        fn set_status_batch(&mut self, ids: &[i64], status: StrategyStatus) -> Result<()> {
+            for id in ids {
+                self.set_status(*id, status)?;
+            }
+            Ok(())
+        }
+        fn move_strategies_to_folder(&mut self, ids: &[i64], folder_id: Option<i64>) -> Result<()> {
+            for id in ids {
+                self.set_folder(*id, folder_id)?;
             }
             Ok(())
         }
@@ -910,6 +940,43 @@ mod tests {
         assert_eq!(archived.count, 0);
         // Un registro por cada estado definido.
         assert_eq!(stats.by_status.len(), StrategyStatus::ALL.len());
+    }
+
+    #[test]
+    fn batch_operations_apply_to_all() {
+        let mut repo = MemStrategyRepo::new();
+        let mk = |name: &str| Strategy {
+            id: 0,
+            file_path: format!("C:\\SQX\\{name}"),
+            file_name: name.to_string(),
+            display_name: name.to_string(),
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+            notes: String::new(),
+        };
+        let a = StrategyRepository::insert(&mut repo, &mk("a.sqx")).unwrap();
+        let b = StrategyRepository::insert(&mut repo, &mk("b.sqx")).unwrap();
+
+        set_status_batch(&mut repo, &[a, b], StrategyStatus::Validated).unwrap();
+        assert!(repo
+            .items
+            .iter()
+            .all(|s| s.status == StrategyStatus::Validated));
+
+        move_strategies_to_folder(&mut repo, &[a, b], Some(42)).unwrap();
+        let items = list_strategy_items(&repo, Some(42), None, None).unwrap();
+        assert_eq!(items.len(), 2);
+
+        move_strategies_to_folder(&mut repo, &[a, b], None).unwrap();
+        let items = list_strategy_items(&repo, None, None, None).unwrap();
+        assert_eq!(items.len(), 2);
     }
 
     #[test]

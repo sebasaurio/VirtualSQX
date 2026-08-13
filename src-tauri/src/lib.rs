@@ -258,6 +258,32 @@ fn set_strategy_notes(state: State<'_, AppState>, strategy_id: i64, notes: Strin
     use_cases::set_strategy_notes(&mut repo, strategy_id, &notes)
 }
 
+/// Cambia el estado de varias estrategias de una vez.
+#[tauri::command]
+fn set_status_batch(
+    state: State<'_, AppState>,
+    strategy_ids: Vec<i64>,
+    status: String,
+) -> Result<()> {
+    let parsed = parse_status_from_str(&status)
+        .ok_or_else(|| sqx_shared::Error::Message(format!("invalid status {status}")))?;
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::set_status_batch(&mut repo, &strategy_ids, parsed)
+}
+
+/// Mueve varias estrategias a una carpeta virtual (`None` = Unorganized).
+#[tauri::command]
+fn move_strategies_to_folder(
+    state: State<'_, AppState>,
+    strategy_ids: Vec<i64>,
+    folder_id: Option<i64>,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::move_strategies_to_folder(&mut repo, &strategy_ids, folder_id)
+}
+
 /// Crea una carpeta virtual.
 #[tauri::command]
 fn create_virtual_folder(
@@ -504,6 +530,8 @@ pub fn run() {
             move_strategy_to_folder,
             set_strategy_status,
             set_strategy_notes,
+            set_status_batch,
+            move_strategies_to_folder,
             create_virtual_folder,
             rename_virtual_folder,
             delete_virtual_folder,

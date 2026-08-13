@@ -328,6 +328,41 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         Ok(())
     }
 
+    fn set_status_batch(&mut self, ids: &[i64], status: StrategyStatus) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt =
+                tx.prepare("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id = ?3")?;
+            for id in ids {
+                stmt.execute(rusqlite::params![
+                    status.as_str(),
+                    sqx_application::use_cases::now_unix(),
+                    id
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn move_strategies_to_folder(&mut self, ids: &[i64], folder_id: Option<i64>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute(
+                "DELETE FROM strategy_folders WHERE strategy_id = ?1",
+                rusqlite::params![id],
+            )?;
+            if let Some(fid) = folder_id {
+                tx.execute(
+                    "INSERT INTO strategy_folders (strategy_id, folder_id) VALUES (?1, ?2)",
+                    rusqlite::params![id, fid],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn list_in_collection(
         &self,
         collection_id: i64,

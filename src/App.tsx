@@ -9,6 +9,7 @@ import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { SearchBar } from "./components/SearchBar";
+import { SelectionToolbar } from "./components/SelectionToolbar";
 import { Sidebar } from "./components/Sidebar";
 import { StatusFilter } from "./components/StatusFilter";
 import { StrategyList } from "./components/StrategyList";
@@ -40,6 +41,8 @@ export default function App() {
   const [scanningAll, setScanningAll] = useState(false);
   const [watching, setWatching] = useState(false);
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
@@ -191,6 +194,35 @@ export default function App() {
     },
   });
 
+  const batchStatusMutation = useMutation({
+    mutationFn: ({ status }: { status: StrategyStatus }) =>
+      api.setStatusBatch([...selectedIds], status),
+    onSuccess: () => {
+      setSelectedIds(new Set());
+      invalidateAll();
+    },
+  });
+
+  const batchMoveMutation = useMutation({
+    mutationFn: ({ folderId }: { folderId: number | null }) =>
+      api.moveStrategiesToFolder([...selectedIds], folderId),
+    onSuccess: () => {
+      setSelectedIds(new Set());
+      invalidateAll();
+    },
+  });
+
+  const batchAddToCollectionMutation = useMutation({
+    mutationFn: ({ collectionId }: { collectionId: number }) =>
+      Promise.all(
+        [...selectedIds].map((id) => api.addStrategyToCollection(collectionId, id)),
+      ),
+    onSuccess: () => {
+      setSelectedIds(new Set());
+      invalidateAll();
+    },
+  });
+
   const addTagMutation = useMutation({
     mutationFn: ({ strategyId, name }: { strategyId: number; name: string }) =>
       api.addTagToStrategy(strategyId, name),
@@ -219,6 +251,7 @@ export default function App() {
 
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveDrag(null);
+    if (selectMode) return;
     const strategyId = event.active.data.current?.strategyId as number | undefined;
     if (strategyId == null) return;
 
@@ -231,6 +264,20 @@ export default function App() {
     } else if (folder !== undefined) {
       moveMutation.mutate({ strategyId, to: folder });
     }
+  };
+
+  const toggleSelectMode = () => {
+    setSelectMode((m) => !m);
+    setSelectedIds(new Set());
+  };
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
   const folders: VirtualFolder[] = virtualFoldersQuery.data ?? [];
@@ -342,10 +389,44 @@ export default function App() {
                   <span className="ml-2 font-normal text-muted">— «{debouncedSearch}»</span>
                 )}
               </h2>
-              <span className="text-xs text-muted">
-                {duplicates ? `${duplicatesCount} estrategias` : `${strategiesQuery.data?.length ?? "…"} estrategias`}
-              </span>
+              <div className="flex items-center gap-3">
+                {!duplicates && (
+                  <button
+                    onClick={toggleSelectMode}
+                    className={`rounded-md px-2 py-1 text-xs transition ${
+                      selectMode
+                        ? "bg-accent/15 text-accent"
+                        : "text-muted hover:bg-surface-2 hover:text-foreground"
+                    }`}
+                  >
+                    {selectMode ? "Salir de selección" : "Seleccionar"}
+                  </button>
+                )}
+                <span className="text-xs text-muted">
+                  {duplicates
+                    ? `${duplicatesCount} estrategias`
+                    : `${strategiesQuery.data?.length ?? "…"} estrategias`}
+                </span>
+              </div>
             </header>
+            {selectMode && !duplicates && (
+              <div className="mb-3">
+                <SelectionToolbar
+                  count={selectedIds.size}
+                  folders={folders}
+                  collections={collections}
+                  onToggleSelectMode={toggleSelectMode}
+                  onClear={() => setSelectedIds(new Set())}
+                  onSetStatus={(status) => batchStatusMutation.mutate({ status })}
+                  onMoveToFolder={(folderId) => batchMoveMutation.mutate({ folderId })}
+                  onAddToCollection={(collectionId) =>
+                    batchAddToCollectionMutation.mutate({ collectionId })
+                  }
+                  statusDisabled={batchStatusMutation.isPending}
+                  moveDisabled={batchMoveMutation.isPending}
+                />
+              </div>
+            )}
             {!duplicates && (
               <div className="mb-3">
                 <StatusFilter
@@ -388,6 +469,9 @@ export default function App() {
                 onOpenFile={(filePath) => api.openStrategyFile(filePath)}
                 onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
                 onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
+                selectMode={selectMode}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelect}
               />
             )}
           </main>

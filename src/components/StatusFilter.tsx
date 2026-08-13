@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import type { LibraryStats, StrategyStatus } from "../types";
 
-const STATUS_META: Record<StrategyStatus, { label: string; dot: string }> = {
+export const STATUS_META: Record<StrategyStatus, { label: string; dot: string }> = {
   UNORGANIZED: { label: "Sin organizar", dot: "bg-zinc-400" },
   CANDIDATE: { label: "Candidata", dot: "bg-sky-400" },
   REVIEWING: { label: "En revisión", dot: "bg-amber-400" },

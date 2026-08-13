@@ -14,6 +14,9 @@ interface StrategyListProps {
   onOpenFile?: (filePath: string) => void;
   onRevealFile?: (filePath: string) => void;
   onSetNotes?: (strategyId: number, notes: string) => void;
+  selectMode?: boolean;
+  selectedIds?: Set<number>;
+  onToggleSelect?: (strategyId: number) => void;
 }
 
 export function StrategyList({
@@ -28,6 +31,9 @@ export function StrategyList({
   onOpenFile,
   onRevealFile,
   onSetNotes,
+  selectMode,
+  selectedIds,
+  onToggleSelect,
 }: StrategyListProps) {
   if (isLoading) {
     return <p className="px-1 py-6 text-sm text-muted">Cargando biblioteca…</p>;
@@ -69,6 +75,9 @@ export function StrategyList({
           onOpenFile={onOpenFile ? () => onOpenFile(item.strategy.file_path) : undefined}
           onRevealFile={onRevealFile ? () => onRevealFile(item.strategy.file_path) : undefined}
           onSetNotes={onSetNotes ? (notes) => onSetNotes(item.strategy.id, notes) : undefined}
+          selectMode={selectMode}
+          selected={selectedIds?.has(item.strategy.id)}
+          onToggleSelect={onToggleSelect ? () => onToggleSelect(item.strategy.id) : undefined}
         />
       ))}
     </div>

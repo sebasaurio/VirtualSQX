@@ -57,6 +57,10 @@ pub trait StrategyRepository {
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
     /// Actualiza el estado definido por el usuario.
     fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()>;
+    /// Cambia el estado de varias estrategias de una vez.
+    fn set_status_batch(&mut self, ids: &[i64], status: StrategyStatus) -> Result<()>;
+    /// Mueve varias estrategias a una carpeta virtual (`None` = Unorganized).
+    fn move_strategies_to_folder(&mut self, ids: &[i64], folder_id: Option<i64>) -> Result<()>;
     /// Guarda las notas libres del usuario sobre una estrategia.
     fn set_notes(&mut self, strategy_id: i64, notes: &str) -> Result<()>;
     /// Conteos de la biblioteca por estado.
