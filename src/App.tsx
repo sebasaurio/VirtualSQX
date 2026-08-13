@@ -30,6 +30,7 @@ export default function App() {
   const setTagId = useUiStore((s) => s.setTagId);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
+  const [scanningAll, setScanningAll] = useState(false);
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -54,6 +55,11 @@ export default function App() {
     queryFn: api.listTags,
   });
 
+  const statsQuery = useQuery({
+    queryKey: ["library_stats"],
+    queryFn: api.libraryStats,
+  });
+
   const strategiesQuery = useQuery({
     queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch],
     queryFn: () => {
@@ -70,6 +76,7 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["source_folders"] });
     queryClient.invalidateQueries({ queryKey: ["collections"] });
     queryClient.invalidateQueries({ queryKey: ["tags"] });
+    queryClient.invalidateQueries({ queryKey: ["library_stats"] });
   };
 
   const addFolderMutation = useMutation({
@@ -95,6 +102,29 @@ export default function App() {
     },
     onSuccess: invalidateAll,
   });
+
+  const scanAllMutation = useMutation({
+    mutationFn: async () => {
+      setScanningAll(true);
+      try {
+        return await api.scanAllSourceFolders();
+      } finally {
+        setScanningAll(false);
+      }
+    },
+    onSuccess: invalidateAll,
+  });
+
+  const deleteSourceFolderMutation = useMutation({
+    mutationFn: (id: number) => api.removeSourceFolder(id),
+    onSuccess: invalidateAll,
+  });
+
+  const exportBackup = async () => {
+    const picked = await api.saveBackupDialog();
+    if (!picked) return;
+    await api.exportBackup(picked);
+  };
 
   const moveMutation = useMutation({
     mutationFn: ({ strategyId, to }: { strategyId: number; to: number | null }) =>
@@ -232,7 +262,16 @@ export default function App() {
             onDeleteTag={(tagId) => deleteTagMutation.mutate(tagId)}
             onAddSourceFolder={addFolderMutation.mutateAsync}
             onScan={scanMutation.mutate}
+            onScanAll={() => scanAllMutation.mutate()}
+            onDeleteSourceFolder={(folderId) => {
+              if (window.confirm("¿Quitar esta carpeta fuente? No se borra ningún archivo.")) {
+                deleteSourceFolderMutation.mutate(folderId);
+              }
+            }}
+            onExportBackup={exportBackup}
             scanningId={scanningId}
+            scanningAll={scanningAll}
+            stats={statsQuery.data}
           />
 
           <main className="min-w-0 flex-1 overflow-y-auto p-4">

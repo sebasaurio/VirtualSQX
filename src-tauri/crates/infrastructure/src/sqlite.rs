@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionRepository, SourceFolderRepository, StrategyListItem, StrategyRepository,
-    TagRepository, VirtualFolderRepository,
+    CollectionRepository, LibraryStats, SourceFolderRepository, StatusCount, StrategyListItem,
+    StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -388,6 +388,22 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    fn stats(&self) -> Result<LibraryStats> {
+        let total: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM strategies", [], |r| r.get(0))?;
+        let mut by_status = Vec::new();
+        for status in StrategyStatus::ALL {
+            let count: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM strategies WHERE status = ?1",
+                rusqlite::params![status.as_str()],
+                |r| r.get(0),
+            )?;
+            by_status.push(StatusCount { status, count });
+        }
+        Ok(LibraryStats { total, by_status })
+    }
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
@@ -461,6 +477,14 @@ impl SourceFolderRepository for SqliteSourceFolderRepository<'_> {
         self.conn.execute(
             "UPDATE source_folders SET last_scan_at = ?1 WHERE id = ?2",
             rusqlite::params![at, id],
+        )?;
+        Ok(())
+    }
+
+    fn delete(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM source_folders WHERE id = ?1",
+            rusqlite::params![id],
         )?;
         Ok(())
     }

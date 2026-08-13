@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   Collection,
+  LibraryStats,
   ScanSummary,
   SourceFolder,
   StrategyListItem,
@@ -29,6 +30,16 @@ export const api = {
 
   scanSourceFolder: (folderId: number) =>
     call<ScanSummary>("scan_source_folder", { folderId }),
+
+  scanAllSourceFolders: () => call<ScanSummary>("scan_all_source_folders"),
+
+  removeSourceFolder: (folderId: number) =>
+    call<void>("remove_source_folder", { folderId }),
+
+  libraryStats: () => call<LibraryStats>("library_stats"),
+
+  exportBackup: (destPath: string) =>
+    call<void>("export_backup", { destPath }),
 
   listStrategies: (opts: {
     folderId?: number | null;
@@ -113,6 +124,16 @@ export const api = {
       directory: true,
       multiple: false,
       title: "Seleccionar carpeta de estrategias SQX",
+    });
+    return picked === null ? null : String(picked);
+  },
+
+  /** Pide una ruta de destino para el backup. */
+  async saveBackupDialog(): Promise<string | null> {
+    const picked = await save({
+      defaultPath: "sqx-organizer-backup.sqlite",
+      filters: [{ name: "Base de datos SQLite", extensions: ["sqlite", "db"] }],
+      title: "Guardar copia de seguridad",
     });
     return picked === null ? null : String(picked);
   },

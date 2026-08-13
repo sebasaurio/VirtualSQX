@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Collection, SourceFolder, Tag, VirtualFolder } from "../types";
+import type { Collection, LibraryStats, SourceFolder, Tag, VirtualFolder } from "../types";
 
 function formatRelative(ts: number | null): string {
   if (!ts) return "nunca";
@@ -23,6 +23,19 @@ function formatRelative(ts: number | null): string {
   if (secs < 3600) return `hace ${Math.floor(secs / 60)}m`;
   if (secs < 86400) return `hace ${Math.floor(secs / 3600)}h`;
   return `hace ${Math.floor(secs / 86400)}d`;
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  UNORGANIZED: "Sin organizar",
+  CANDIDATE: "Candidata",
+  REVIEWING: "En revisión",
+  VALIDATED: "Validada",
+  REJECTED: "Descartada",
+  ARCHIVED: "Archivada",
+};
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status;
 }
 
 // ---------------------------------------------------------------------------
@@ -138,15 +151,25 @@ function VirtualFolderRow({
 interface SourceFolderListItemProps {
   folder: SourceFolder;
   onScan: (id: number) => void;
+  onDelete: (id: number) => void;
   scanning: boolean;
 }
 
-function SourceFolderListItem({ folder, onScan, scanning }: SourceFolderListItemProps) {
+function SourceFolderListItem({ folder, onScan, onDelete, scanning }: SourceFolderListItemProps) {
   return (
     <li className="group rounded-md px-2 py-1.5 text-sm text-foreground/80 hover:bg-surface-2">
       <div className="flex items-center gap-2">
         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted" />
         <span className="truncate font-medium">{folder.name}</span>
+        <span className="ml-auto hidden shrink-0 items-center gap-0.5 group-hover:flex">
+          <button
+            className="rounded p-1 text-muted transition hover:text-red-400"
+            title="Quitar carpeta fuente (no borra archivos)"
+            onClick={() => onDelete(folder.id)}
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </span>
       </div>
       <div className="mt-0.5 flex items-center justify-between gap-2 pl-5.5">
         <span className="truncate text-xs text-muted" title={folder.path}>
@@ -302,7 +325,12 @@ interface SidebarProps {
   onDeleteTag: (tagId: number) => void;
   onAddSourceFolder: () => Promise<unknown>;
   onScan: (id: number) => void;
+  onScanAll: () => void;
+  onDeleteSourceFolder: (id: number) => void;
+  onExportBackup: () => void;
   scanningId: number | null;
+  scanningAll: boolean;
+  stats: LibraryStats | undefined;
 }
 
 interface TreeNode {
@@ -330,7 +358,12 @@ export function Sidebar({
   onDeleteTag,
   onAddSourceFolder,
   onScan,
+  onScanAll,
+  onDeleteSourceFolder,
+  onExportBackup,
   scanningId,
+  scanningAll,
+  stats,
 }: SidebarProps) {
   const queryClient = useQueryClient();
 
@@ -607,13 +640,27 @@ export function Sidebar({
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">
             Carpetas fuente
           </span>
-          <button
-            className="rounded p-1 text-muted transition hover:text-accent"
-            title="Añadir carpeta SQX"
-            onClick={onAddSourceFolder}
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+          <span className="flex items-center gap-0.5">
+            <button
+              className="rounded p-1 text-muted transition hover:text-accent disabled:opacity-30"
+              title="Escanear todas las carpetas"
+              disabled={scanningAll}
+              onClick={onScanAll}
+            >
+              {scanningAll ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              className="rounded p-1 text-muted transition hover:text-accent"
+              title="Añadir carpeta SQX"
+              onClick={onAddSourceFolder}
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </span>
         </div>
 
         {sourceFolders.length === 0 ? (
@@ -627,6 +674,7 @@ export function Sidebar({
                 key={folder.id}
                 folder={folder}
                 onScan={onScan}
+                onDelete={onDeleteSourceFolder}
                 scanning={scanningId === folder.id}
               />
             ))}
@@ -634,13 +682,40 @@ export function Sidebar({
         )}
       </nav>
 
-      <div className="border-t border-border p-3">
-        <button
-          onClick={() => queryClient.invalidateQueries()}
-          className="w-full rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
-        >
-          Refrescar biblioteca
-        </button>
+      <div className="space-y-2 border-t border-border p-3">
+        {stats && (
+          <div className="text-xs text-muted">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-foreground/80">
+                {stats.total} estrategias
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+              {stats.by_status
+                .filter((c) => c.count > 0)
+                .map((c) => (
+                  <span key={c.status}>
+                    {statusLabel(c.status)}: {c.count}
+                  </span>
+                ))}
+            </div>
+          </div>
+        )}
+        <div className="flex gap-2">
+          <button
+            onClick={onExportBackup}
+            className="flex-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
+            title="Exportar copia de seguridad de la biblioteca"
+          >
+            Exportar backup
+          </button>
+          <button
+            onClick={() => queryClient.invalidateQueries()}
+            className="flex-1 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
+          >
+            Refrescar
+          </button>
+        </div>
       </div>
     </aside>
   );

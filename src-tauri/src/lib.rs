@@ -5,7 +5,7 @@ mod logger;
 
 use std::sync::Mutex;
 
-use sqx_application::ports::{SourceFolderRepository, StrategyListItem};
+use sqx_application::ports::{LibraryStats, SourceFolderRepository, StrategyListItem};
 use sqx_application::use_cases::{self, ScanSummary};
 use sqx_domain::collections::Collection;
 use sqx_domain::source_folder::SourceFolder;
@@ -79,6 +79,64 @@ fn list_strategies(
     let repo = SqliteStrategyRepository::new(store.conn());
     let parsed_status = status.as_deref().and_then(parse_status_from_str);
     use_cases::list_strategy_items(&repo, folder_id, parsed_status, search.as_deref())
+}
+
+/// Escanea todas las carpetas fuente habilitadas.
+#[tauri::command]
+fn scan_all_source_folders(state: State<'_, AppState>) -> Result<ScanSummary> {
+    let mut store = state.store.lock().unwrap();
+    let folders = {
+        let repo = SqliteSourceFolderRepository::new(store.conn());
+        repo.list()?
+    };
+
+    let fs = WindowsFileSystem;
+    let hasher = Sha256Hasher;
+    let parser = SqxParserImpl;
+
+    let mut total = ScanSummary {
+        added: 0,
+        updated: 0,
+        scanned: 0,
+    };
+    for folder in folders {
+        if !folder.enabled {
+            continue;
+        }
+        let mut strategy_repo = SqliteStrategyRepository::new(store.conn());
+        let summary =
+            use_cases::scan_source_folder(&fs, &hasher, &parser, &mut strategy_repo, &folder)?;
+        total.added += summary.added;
+        total.updated += summary.updated;
+        total.scanned += summary.scanned;
+        let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
+        source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
+    }
+    Ok(total)
+}
+
+/// Elimina el registro de una carpeta fuente (las estrategias se conservan).
+#[tauri::command]
+fn remove_source_folder(state: State<'_, AppState>, folder_id: i64) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteSourceFolderRepository::new(store.conn());
+    use_cases::remove_source_folder(&mut repo, folder_id)
+}
+
+/// Estadísticas de la biblioteca (totales y por estado).
+#[tauri::command]
+fn library_stats(state: State<'_, AppState>) -> Result<LibraryStats> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteStrategyRepository::new(store.conn());
+    use_cases::library_stats(&repo)
+}
+
+/// Exporta un backup de la base de datos al destino indicado.
+#[tauri::command]
+fn export_backup(dest_path: String) -> Result<()> {
+    let src = sqx_infrastructure::app_data_dir()?.join("database.sqlite");
+    std::fs::copy(&src, &dest_path).map_err(|e| sqx_shared::Error::Io(e.to_string()))?;
+    Ok(())
 }
 
 /// Mueve una estrategia a una carpeta virtual (o a Unorganized con `None`).
@@ -330,6 +388,10 @@ pub fn run() {
             list_source_folders,
             add_source_folder,
             scan_source_folder,
+            scan_all_source_folders,
+            remove_source_folder,
+            library_stats,
+            export_backup,
             list_strategies,
             move_strategy_to_folder,
             set_strategy_status,

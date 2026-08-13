@@ -60,6 +60,16 @@ export interface Tag {
   name: string;
 }
 
+export interface StatusCount {
+  status: StrategyStatus;
+  count: number;
+}
+
+export interface LibraryStats {
+  total: number;
+  by_status: StatusCount[];
+}
+
 /** Estrategia con su ubicación virtual y tags (devuelta por `list_strategies`). */
 export interface StrategyListItem {
   strategy: Strategy;

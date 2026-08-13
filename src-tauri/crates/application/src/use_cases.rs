@@ -14,8 +14,8 @@ use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    CollectionRepository, FileSystemPort, HasherPort, SourceFolderRepository, SqxParser,
-    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionRepository, FileSystemPort, HasherPort, LibraryStats, SourceFolderRepository,
+    SqxParser, StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -385,6 +385,16 @@ pub fn list_tag_strategies<R: StrategyRepository>(
     repo.list_by_tag(tag_id, status, search)
 }
 
+/// Elimina el registro de una carpeta fuente (las estrategias indexadas se conservan).
+pub fn remove_source_folder<R: SourceFolderRepository>(repo: &mut R, id: i64) -> Result<()> {
+    repo.delete(id)
+}
+
+/// Estadísticas de la biblioteca (totales y por estado).
+pub fn library_stats<R: StrategyRepository>(repo: &R) -> Result<LibraryStats> {
+    repo.stats()
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -397,6 +407,7 @@ pub fn now_unix() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::StatusCount;
     use std::collections::HashMap;
     use std::path::PathBuf;
 
@@ -557,6 +568,22 @@ mod tests {
                 })
                 .collect())
         }
+        fn stats(&self) -> Result<LibraryStats> {
+            let mut counts: HashMap<StrategyStatus, i64> = HashMap::new();
+            for s in &self.items {
+                *counts.entry(s.status).or_default() += 1;
+            }
+            Ok(LibraryStats {
+                total: self.items.len() as i64,
+                by_status: StrategyStatus::ALL
+                    .iter()
+                    .map(|st| StatusCount {
+                        status: *st,
+                        count: counts.get(st).copied().unwrap_or(0),
+                    })
+                    .collect(),
+            })
+        }
     }
 
     impl MemStrategyRepo {
@@ -697,6 +724,10 @@ mod tests {
             }
             Ok(())
         }
+        fn delete(&mut self, id: i64) -> Result<()> {
+            self.items.retain(|f| f.id != id);
+            Ok(())
+        }
     }
 
     struct StubFs {
@@ -778,6 +809,59 @@ mod tests {
         let mut repo = MemSourceRepo::new();
         let res = add_source_folder(&mut repo, "Z:\\definitely\\missing", false);
         assert!(matches!(res, Err(Error::FolderNotFound(_))));
+    }
+
+    #[test]
+    fn remove_source_folder_deletes_record() {
+        let mut repo = MemSourceRepo::new();
+        let existing = std::env::temp_dir().to_string_lossy().into_owned();
+        let folder = add_source_folder(&mut repo, &existing, false).unwrap();
+        assert_eq!(repo.list().unwrap().len(), 1);
+
+        remove_source_folder(&mut repo, folder.id).unwrap();
+        assert!(repo.list().unwrap().is_empty());
+        // Borrar de nuevo no falla.
+        remove_source_folder(&mut repo, folder.id).unwrap();
+    }
+
+    #[test]
+    fn library_stats_returns_counts_by_status() {
+        let mut repo = MemStrategyRepo::new();
+        let mk = |name: &str, status: StrategyStatus| Strategy {
+            id: 0,
+            file_path: format!("C:\\SQX\\{name}"),
+            file_name: name.to_string(),
+            display_name: name.to_string(),
+            symbol: None,
+            timeframe: None,
+            direction: None,
+            status,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+        };
+        StrategyRepository::insert(&mut repo, &mk("a.sqx", StrategyStatus::Unorganized)).unwrap();
+        StrategyRepository::insert(&mut repo, &mk("b.sqx", StrategyStatus::Validated)).unwrap();
+        StrategyRepository::insert(&mut repo, &mk("c.sqx", StrategyStatus::Validated)).unwrap();
+
+        let stats = library_stats(&repo).unwrap();
+        assert_eq!(stats.total, 3);
+        let validated = stats
+            .by_status
+            .iter()
+            .find(|c| c.status == StrategyStatus::Validated)
+            .unwrap();
+        assert_eq!(validated.count, 2);
+        let archived = stats
+            .by_status
+            .iter()
+            .find(|c| c.status == StrategyStatus::Archived)
+            .unwrap();
+        assert_eq!(archived.count, 0);
+        // Un registro por cada estado definido.
+        assert_eq!(stats.by_status.len(), StrategyStatus::ALL.len());
     }
 
     #[test]

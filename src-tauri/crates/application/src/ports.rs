@@ -48,6 +48,21 @@ pub trait StrategyRepository {
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()>;
     /// Actualiza el estado definido por el usuario.
     fn set_status(&mut self, strategy_id: i64, status: StrategyStatus) -> Result<()>;
+    /// Conteos de la biblioteca por estado.
+    fn stats(&self) -> Result<LibraryStats>;
+}
+
+/// Conteos de la biblioteca (para la UI).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct LibraryStats {
+    pub total: i64,
+    pub by_status: Vec<StatusCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct StatusCount {
+    pub status: StrategyStatus,
+    pub count: i64,
 }
 
 /// Estrategia con su ubicación virtual y tags (DTO para la UI).
@@ -95,6 +110,7 @@ pub trait SourceFolderRepository {
     fn list(&self) -> Result<Vec<SourceFolder>>;
     fn get(&self, id: i64) -> Result<Option<SourceFolder>>;
     fn update_last_scan(&mut self, id: i64, at: i64) -> Result<()>;
+    fn delete(&mut self, id: i64) -> Result<()>;
 }
 
 /// Acceso al filesystem. En la app real, Windows; en tests, un temp dir.

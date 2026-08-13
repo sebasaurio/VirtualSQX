@@ -6,7 +6,7 @@ use crate::tags::Tag;
 use crate::virtual_folder::VirtualFolder;
 
 /// Estado definido por el usuario. Es independiente de la ubicación virtual.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum StrategyStatus {
     Unorganized,
@@ -18,6 +18,15 @@ pub enum StrategyStatus {
 }
 
 impl StrategyStatus {
+    pub const ALL: [StrategyStatus; 6] = [
+        StrategyStatus::Unorganized,
+        StrategyStatus::Candidate,
+        StrategyStatus::Reviewing,
+        StrategyStatus::Validated,
+        StrategyStatus::Rejected,
+        StrategyStatus::Archived,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             StrategyStatus::Unorganized => "UNORGANIZED",
