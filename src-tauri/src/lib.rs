@@ -511,6 +511,17 @@ fn app_data_path() -> Result<String> {
         .to_string())
 }
 
+/// Abre la carpeta de datos de la aplicación en el Explorador de Windows.
+#[tauri::command]
+fn open_data_dir() -> Result<()> {
+    let path = sqx_infrastructure::app_data_dir()?;
+    let output = std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()?;
+    drop(output);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     logger::init().expect("failed to init logger");
@@ -568,7 +579,8 @@ pub fn run() {
             list_tag_strategies,
             open_strategy_file,
             reveal_strategy_in_explorer,
-            app_data_path
+            app_data_path,
+            open_data_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

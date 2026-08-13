@@ -10,6 +10,7 @@ import { useUiStore } from "./store/ui";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
+import { SettingsModal } from "./components/SettingsModal";
 import { SortControl } from "./components/SortControl";
 import { Sidebar } from "./components/Sidebar";
 import { StatusFilter } from "./components/StatusFilter";
@@ -48,6 +49,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [sortBy, setSortBy] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
@@ -351,7 +353,11 @@ export default function App() {
           <div className="font-semibold tracking-tight">SQX Organizer</div>
           <div className="flex-1" />
           <SearchBar />
-          <button className="rounded-md p-1.5 text-muted transition hover:text-accent" title="Configuración">
+          <button
+            className="rounded-md p-1.5 text-muted transition hover:text-accent"
+            title="Configuración"
+            onClick={() => setSettingsOpen(true)}
+          >
             <Settings className="h-4 w-4" />
           </button>
         </header>
@@ -540,6 +546,9 @@ export default function App() {
           </div>
         ) : null}
       </DragOverlay>
+      {settingsOpen && (
+        <SettingsModal onClose={() => setSettingsOpen(false)} onExportBackup={exportBackup} />
+      )}
     </DndContext>
   );
 }

@@ -44,6 +44,10 @@ export const api = {
   exportBackup: (destPath: string) =>
     call<void>("export_backup", { destPath }),
 
+  appDataPath: () => call<string>("app_data_path"),
+
+  openDataDir: () => call<void>("open_data_dir"),
+
   startWatching: () => call<void>("start_watching"),
 
   stopWatching: () => call<void>("stop_watching"),
