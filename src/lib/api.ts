@@ -49,7 +49,7 @@ export const api = {
 
   listStrategies: (opts: {
     folderId?: number | null;
-    status?: StrategyStatus;
+    status?: StrategyStatus | null;
     search?: string;
   } = {}) =>
     call<StrategyListItem[]>("list_strategies", {
@@ -94,7 +94,7 @@ export const api = {
 
   listCollectionStrategies: (
     collectionId: number,
-    opts: { status?: StrategyStatus; search?: string } = {},
+    opts: { status?: StrategyStatus | null; search?: string } = {},
   ) =>
     call<StrategyListItem[]>("list_collection_strategies", {
       collectionId,
@@ -112,9 +112,10 @@ export const api = {
 
   deleteTag: (tagId: number) => call<void>("delete_tag", { tagId }),
 
-  listTagStrategies: (tagId: number, opts: { search?: string } = {}) =>
+  listTagStrategies: (tagId: number, opts: { status?: StrategyStatus | null; search?: string } = {}) =>
     call<StrategyListItem[]>("list_tag_strategies", {
       tagId,
+      status: opts.status ?? null,
       search: opts.search?.length ? opts.search : null,
     }),
 

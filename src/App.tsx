@@ -9,6 +9,7 @@ import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
 import { SearchBar } from "./components/SearchBar";
 import { Sidebar } from "./components/Sidebar";
+import { StatusFilter } from "./components/StatusFilter";
 import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
 import type {
@@ -26,9 +27,11 @@ export default function App() {
   const folderId = useUiStore((s) => s.folderId);
   const collectionId = useUiStore((s) => s.collectionId);
   const tagId = useUiStore((s) => s.tagId);
+  const status = useUiStore((s) => s.status);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
   const setTagId = useUiStore((s) => s.setTagId);
+  const setStatus = useUiStore((s) => s.setStatus);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [scanningAll, setScanningAll] = useState(false);
@@ -63,12 +66,12 @@ export default function App() {
   });
 
   const strategiesQuery = useQuery({
-    queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch],
+    queryKey: ["strategies", tagId, collectionId, folderId, debouncedSearch, status],
     queryFn: () => {
-      if (tagId != null) return api.listTagStrategies(tagId, { search: debouncedSearch });
+      if (tagId != null) return api.listTagStrategies(tagId, { status, search: debouncedSearch });
       if (collectionId != null)
-        return api.listCollectionStrategies(collectionId, { search: debouncedSearch });
-      return api.listStrategies({ folderId, search: debouncedSearch });
+        return api.listCollectionStrategies(collectionId, { status, search: debouncedSearch });
+      return api.listStrategies({ folderId, status, search: debouncedSearch });
     },
   });
 
@@ -318,6 +321,13 @@ export default function App() {
                 {strategiesQuery.data?.length ?? "…"} estrategias
               </span>
             </header>
+            <div className="mb-3">
+              <StatusFilter
+                selected={status}
+                onChange={setStatus}
+                counts={statsQuery.data}
+              />
+            </div>
             <StrategyList
               items={items}
               tags={tags}
