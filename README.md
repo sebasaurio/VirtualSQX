@@ -18,6 +18,7 @@ archivos originales**.
 │ 📁 Virtual Folders  │
 │ ⭐ Collections      │
 │ 🏷 Tags             │
+│ 📦 Custom Projects  │
 │ 🔍 Search           │
 └─────────────────────┘
 ```
@@ -49,6 +50,35 @@ MVP en construcción (V0.4). Funcionalidad actual:
 - **Exportar/importar el esquema de organización** (carpetas, colecciones y tags) en JSON, idempotente por nombre.
 - Base de datos local SQLite en `%APPDATA%\SQXOrganizer\`.
 
+### Proyectos personalizados (.cfx)
+
+Los proyectos del **Builder de StrategyQuant X** (`.cfx`, un ZIP con `config.xml`
+y un XML por tarea) se gestionan como un módulo propio, con la misma filosofía
+de "solo lectura": los archivos jamás se modifican salvo al restaurar/duplicar.
+
+- **Carpeta fuente de proyectos** (p.ej. `D:\Trading\CustomProjects`): añadir,
+  escanear (todas o por carpeta) y **vigilancia automática** con snapshot en el
+  historial cuando el archivo cambia en disco.
+- **Extracción de configuración por tarea** desde el formato `.cfx`: datos de
+  backtest (símbolo · timeframe, rango de fechas, motor, slippage, spread),
+  gestión de dinero (método, capital inicial, max drawdown), ranking/fitness,
+  **criterios de aceptación** de los cross-checks (p.ej. `ProfitFactor > 1.1`,
+  `WFPctOfProfitableRuns > 70`), broker e instrumentos, **firma de bloques** del
+  Build (totales/activos/categorías) y configuración de Optimize.
+- **Pipeline de tareas** en orden (Build / Retest / Optimize / SaveToFiles /
+  ClearDatabanks / GoToTask) con detalle expandible por secciones, badges de
+  activas/inactivas y notas del Builder (HTML sanitizado).
+- **Historial de versiones**: cada cambio detectado se guarda como versión
+  (blob del `.cfx`); permite **restaurar** cualquier versión (con snapshot de
+  seguridad previo) y **duplicar** el proyecto junto al original renombrando el
+  `name` interno del XML.
+- **Favoritos y tags** por proyecto: marcar como favorito (con contador y filtro
+  "Favoritos"), añadir/quitar tags, todo persistido y buscable.
+- **Vistas tarjeta y lista** (preferencia recordada en `localStorage`), panel de
+  detalle con pestañas Resumen / Pipeline / Historial / Notas.
+- El **panel izquierdo** está separado en dos secciones: **Estrategias** y
+  **Proyectos**.
+
 Pendiente (roadmap):
 - Papelera.
 
@@ -69,7 +99,7 @@ src-tauri/
 └── crates/
     ├── domain/           # entidades, value objects, enums — sin deps externas
     ├── application/      # casos de uso y puertos (traits)
-    ├── infrastructure/   # adaptadores: SQLite, filesystem, hashing, parser SQX (formato ZIP)
+    ├── infrastructure/   # adaptadores: SQLite, filesystem, hashing, parser SQX (.sqx) y CFX (.cfx), formato ZIP
     └── shared/           # tipos de error compartidos
 ```
 
@@ -87,6 +117,8 @@ Comandos útiles:
 ```sh
 npm test                 # tests de UI (Vitest)
 npm run lint             # typecheck TS
+npm run version:bump     # incrementa la versión de la app (tauri.conf.json + package.json)
+npm run build:app        # bumpea la versión automáticamente y compila el binario Tauri
 cd src-tauri && cargo test --workspace
 cd src-tauri && cargo clippy --workspace --all-targets
 ```
@@ -97,4 +129,5 @@ cd src-tauri && cargo clippy --workspace --all-targets
 - Logs: `%APPDATA%\SQXOrganizer\logs\app.log`
 
 Los archivos de estrategia del usuario jamás se almacenan en la carpeta de
-la aplicación.
+la aplicación. Para proyectos `.cfx`, el historial de versiones guarda los
+bytes del archivo (ya comprimidos) en la base de datos local.
