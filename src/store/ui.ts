@@ -21,6 +21,10 @@ interface UiState {
   recent: boolean;
   /** Vista de huérfanos (archivos que ya no existen) activa. */
   orphans: boolean;
+  /** Vista de proyectos personalizados activa. Excluye el resto. */
+  projectsView: boolean;
+  /** Proyecto seleccionado en el panel de detalle. */
+  selectedProjectId: number | null;
   setSearch: (value: string) => void;
   setFolderId: (value: number | null) => void;
   setCollectionId: (value: number | null) => void;
@@ -31,6 +35,8 @@ interface UiState {
   setDuplicates: (value: boolean) => void;
   setRecent: (value: boolean) => void;
   setOrphans: (value: boolean) => void;
+  setProjectsView: (value: boolean) => void;
+  setSelectedProjectId: (value: number | null) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -44,20 +50,25 @@ export const useUiStore = create<UiState>((set) => ({
   duplicates: false,
   recent: false,
   orphans: false,
+  projectsView: false,
+  selectedProjectId: null,
   setSearch: (search) => set({ search }),
   setFolderId: (folderId) =>
-    set({ folderId, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false }),
+    set({ folderId, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
   setCollectionId: (collectionId) =>
-    set({ collectionId, folderId: null, tagId: null, duplicates: false, recent: false, orphans: false }),
+    set({ collectionId, folderId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
   setTagId: (tagId) =>
-    set({ tagId, folderId: null, collectionId: null, duplicates: false, recent: false, orphans: false }),
+    set({ tagId, folderId: null, collectionId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
   setStatus: (status) => set({ status }),
   setInstrument: (instrument) => set({ instrument }),
   setBroker: (broker) => set({ broker }),
   setDuplicates: (duplicates) =>
-    set({ duplicates, folderId: null, collectionId: null, tagId: null, recent: false, orphans: false }),
+    set({ duplicates, folderId: null, collectionId: null, tagId: null, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
   setRecent: (recent) =>
-    set({ recent, folderId: null, collectionId: null, tagId: null, duplicates: false, orphans: false }),
+    set({ recent, folderId: null, collectionId: null, tagId: null, duplicates: false, orphans: false, projectsView: false, selectedProjectId: null }),
   setOrphans: (orphans) =>
-    set({ orphans, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false }),
+    set({ orphans, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, projectsView: false, selectedProjectId: null }),
+  setProjectsView: (projectsView) =>
+    set({ projectsView, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, selectedProjectId: null }),
+  setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
 }));

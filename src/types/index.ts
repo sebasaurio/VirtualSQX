@@ -136,3 +136,114 @@ export interface StrategyHistoryEntry {
   detail: string | null;
   created_at: number;
 }
+
+// ---------------------------------------------------------------------------
+// Proyectos personalizados (.cfx)
+// ---------------------------------------------------------------------------
+
+export type ProjectTaskType =
+  | "BUILD"
+  | "RETEST"
+  | "OPTIMIZE"
+  | "CLEAR_DATABANKS"
+  | "SAVE_TO_FILES"
+  | "GO_TO_TASK"
+  | "OTHER";
+
+export type ProjectVersionSource = "IMPORT" | "SCAN" | "SAFETY";
+
+export interface CustomProjectFolder {
+  id: number;
+  path: string;
+  name: string;
+  recursive: boolean;
+  enabled: boolean;
+  last_scan_at: number | null;
+}
+
+export interface CustomProject {
+  id: number;
+  folder_id: number;
+  file_path: string;
+  file_name: string;
+  display_name: string;
+  sqx_version: string | null;
+  task_count: number;
+  active_task_count: number;
+  file_hash: string | null;
+  file_size: number | null;
+  created_at: number;
+  updated_at: number;
+  last_seen_at: number;
+  notes: string;
+}
+
+export interface ProjectTaskInfo {
+  id: number;
+  project_id: number;
+  position: number;
+  task_type: ProjectTaskType;
+  name: string;
+  title: string | null;
+  active: boolean;
+  sample_name: string | null;
+  task_xml_file: string;
+}
+
+export interface ProjectDatabank {
+  id: number;
+  project_id: number;
+  position: number;
+  name: string;
+  view: string | null;
+  sync_type: string | null;
+}
+
+export interface ProjectVersion {
+  id: number;
+  project_id: number;
+  version_no: number;
+  file_hash: string;
+  size_bytes: number;
+  source: ProjectVersionSource;
+  created_at: number;
+}
+
+export interface ProjectHistoryEntry {
+  id: number;
+  project_id: number;
+  action: string;
+  detail: string | null;
+  created_at: number;
+}
+
+export interface TaskDetail {
+  task_xml_file: string;
+  task_type: string;
+  key_values: [string, string][];
+  notes_html: string | null;
+}
+
+export interface CustomProjectDetail {
+  project: CustomProject;
+  folder_name: string;
+  tasks: ProjectTaskInfo[];
+  databanks: ProjectDatabank[];
+  versions: ProjectVersion[];
+  task_details: TaskDetail[];
+}
+
+export interface ProjectListItem {
+  project: CustomProject;
+  folder_name: string;
+}
+
+export const PROJECT_TASK_TYPE_LABEL: Record<ProjectTaskType, string> = {
+  BUILD: "Build",
+  RETEST: "Retest",
+  OPTIMIZE: "Optimize",
+  CLEAR_DATABANKS: "Limpiar databanks",
+  SAVE_TO_FILES: "Guardar a archivos",
+  GO_TO_TASK: "Ir a tarea",
+  OTHER: "Otra",
+};

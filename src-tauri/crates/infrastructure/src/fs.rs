@@ -10,39 +10,18 @@ use walkdir::WalkDir;
 /// Cualquier otro archivo (XML, etc.) se ignora durante el scan.
 pub const STRATEGY_EXTENSIONS: &[&str] = &["sqx"];
 
+/// Única extensión reconocida de proyecto personalizado: `.cfx`.
+pub const PROJECT_EXTENSIONS: &[&str] = &["cfx"];
+
 pub struct WindowsFileSystem;
 
 impl FileSystemPort for WindowsFileSystem {
     fn walk_strategy_files(&self, root: &Path, recursive: bool) -> Result<Vec<PathBuf>> {
-        if !root.exists() {
-            return Err(Error::FolderNotFound(root.to_string_lossy().to_string()));
-        }
-        if !root.is_dir() {
-            return Err(Error::NotADirectory(root.to_string_lossy().to_string()));
-        }
+        walk_files(root, recursive, STRATEGY_EXTENSIONS)
+    }
 
-        let mut walker = WalkDir::new(root).follow_links(false);
-        if !recursive {
-            walker = walker.max_depth(1);
-        }
-
-        let mut files = Vec::new();
-        for entry in walker
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-        {
-            let ext = entry
-                .path()
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if STRATEGY_EXTENSIONS.contains(&ext.as_str()) {
-                files.push(entry.path().to_path_buf());
-            }
-        }
-        files.sort();
-        Ok(files)
+    fn walk_project_files(&self, root: &Path, recursive: bool) -> Result<Vec<PathBuf>> {
+        walk_files(root, recursive, PROJECT_EXTENSIONS)
     }
 
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
@@ -63,6 +42,51 @@ impl FileSystemPort for WindowsFileSystem {
             modified_at,
         })
     }
+
+    fn write_bytes(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| Error::Message(format!("mkdir {}: {e}", parent.display())))?;
+            }
+        }
+        std::fs::write(path, bytes)
+            .map_err(|e| Error::Message(format!("write {}: {e}", path.display())))?;
+        Ok(())
+    }
+}
+
+/// Descubre archivos con alguna de las extensiones dadas bajo `root`.
+fn walk_files(root: &Path, recursive: bool, extensions: &[&str]) -> Result<Vec<PathBuf>> {
+    if !root.exists() {
+        return Err(Error::FolderNotFound(root.to_string_lossy().to_string()));
+    }
+    if !root.is_dir() {
+        return Err(Error::NotADirectory(root.to_string_lossy().to_string()));
+    }
+
+    let mut walker = WalkDir::new(root).follow_links(false);
+    if !recursive {
+        walker = walker.max_depth(1);
+    }
+
+    let mut files = Vec::new();
+    for entry in walker
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+    {
+        let ext = entry
+            .path()
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if extensions.contains(&ext.as_str()) {
+            files.push(entry.path().to_path_buf());
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 #[cfg(test)]

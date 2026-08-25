@@ -4,6 +4,7 @@
 //! filesystem de Windows.
 
 pub mod collections;
+pub mod custom_project;
 pub mod source_folder;
 pub mod strategy;
 pub mod tags;

@@ -7,6 +7,9 @@ use std::path::Path;
 
 use serde::Serialize;
 use sqx_domain::collections::Collection;
+use sqx_domain::custom_project::{
+    CustomProject, CustomProjectFolder, ProjectMetadata, VersionSource,
+};
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{FileHash, Strategy, StrategyMetadata, StrategyStatus};
 use sqx_domain::tags::Tag;
@@ -14,10 +17,11 @@ use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    CollectionCount, CollectionRepository, FileSystemPort, FolderCount, HasherPort, LibraryFacets,
-    LibraryStats, SourceFolderRepository, SqxParser, StrategyHistoryEntry,
-    StrategyHistoryRepository, StrategyListItem, StrategyRepository, TagRepository,
-    VirtualFolderRepository,
+    CfxParser, CollectionCount, CollectionRepository, CustomProjectFolderRepository,
+    CustomProjectRepository, CustomProjectDetail, FileSystemPort, FolderCount, HasherPort,
+    LibraryFacets, LibraryStats, ProjectListItem, SourceFolderRepository, SqxParser,
+    StrategyHistoryEntry, StrategyHistoryRepository, StrategyListItem, StrategyRepository,
+    TagRepository, VirtualFolderRepository,
 };
 
 /// Resultado de un scan de carpeta fuente.
@@ -648,6 +652,419 @@ pub fn library_facets<R: StrategyRepository>(repo: &R) -> Result<LibraryFacets> 
     repo.facets()
 }
 
+// ---------------------------------------------------------------------------
+// Proyectos personalizados (.cfx)
+// ---------------------------------------------------------------------------
+
+/// Añade una carpeta fuente de proyectos (`.cfx`) a la biblioteca.
+pub fn add_custom_project_folder<F: CustomProjectFolderRepository>(
+    repo: &mut F,
+    path: &str,
+    recursive: bool,
+) -> Result<CustomProjectFolder> {
+    let path_obj = Path::new(path);
+    if !path_obj.exists() {
+        return Err(Error::FolderNotFound(path.to_string()));
+    }
+    if !path_obj.is_dir() {
+        return Err(Error::NotADirectory(path.to_string()));
+    }
+
+    let name = path_obj
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+
+    let existing = repo.list()?;
+    if existing.iter().any(|f| f.path.eq_ignore_ascii_case(path)) {
+        return Err(Error::Message(format!(
+            "project folder already added: {path}"
+        )));
+    }
+
+    let folder = CustomProjectFolder {
+        id: 0,
+        path: path.to_string(),
+        name,
+        recursive,
+        enabled: true,
+        last_scan_at: None,
+    };
+    let id = repo.insert(&folder)?;
+    Ok(CustomProjectFolder { id, ..folder })
+}
+
+/// Escanea una carpeta fuente de proyectos: descubre `.cfx`, hace upsert y
+/// crea una versión en el historial cuando el hash cambia.
+pub fn scan_custom_projects_folder<
+    FS: FileSystemPort,
+    H: HasherPort,
+    P: CfxParser,
+    R: CustomProjectRepository,
+>(
+    fs: &FS,
+    hasher: &H,
+    parser: &P,
+    repo: &mut R,
+    folder: &CustomProjectFolder,
+    on_progress: &mut dyn FnMut(usize, usize),
+) -> Result<ScanSummary> {
+    let files = fs.walk_project_files(Path::new(&folder.path), folder.recursive)?;
+    let total = files.len();
+    let mut summary = ScanSummary {
+        added: 0,
+        updated: 0,
+        scanned: files.len(),
+        auto_tags: Vec::new(),
+    };
+
+    for (idx, path) in files.into_iter().enumerate() {
+        on_progress(idx + 1, total);
+        let bytes = fs.read_bytes(&path)?;
+        let hash = hasher.sha256_hex(&bytes);
+        let meta = fs.meta(&path)?;
+        let now = now_unix();
+
+        let file_path = path.to_string_lossy().to_string();
+        let file_name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let fallback_name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| file_name.clone());
+
+        match repo.by_path(&file_path)? {
+            Some(mut existing) => {
+                let changed = existing
+                    .file_hash
+                    .as_ref()
+                    .map(|h| h.as_str() != hash)
+                    .unwrap_or(true);
+                existing.file_hash = Some(FileHash::new(hash.clone()));
+                existing.file_size = Some(meta.size);
+                existing.updated_at = now;
+                existing.last_seen_at = now;
+
+                if changed {
+                    let metadata = parser.parse(&bytes).unwrap_or_else(|| ProjectMetadata {
+                        display_name: fallback_name,
+                        ..ProjectMetadata::default()
+                    });
+                    apply_project_metadata(repo, &mut existing, &metadata, now)?;
+                    repo.update_metadata(&existing)?;
+                    repo.replace_tasks(existing.id, &metadata.tasks)?;
+                    repo.replace_databanks(existing.id, &metadata.databanks)?;
+                    repo.add_version(existing.id, &bytes, &hash, meta.size as i64, VersionSource::Scan)?;
+                    repo.add_history(existing.id, "update", None)?;
+                    summary.updated += 1;
+                }
+            }
+            None => {
+                let metadata = parser.parse(&bytes).unwrap_or_else(|| ProjectMetadata {
+                    display_name: fallback_name,
+                    ..ProjectMetadata::default()
+                });
+                let mut project = CustomProject {
+                    id: 0,
+                    folder_id: folder.id,
+                    file_path,
+                    file_name,
+                    display_name: metadata.display_name.clone(),
+                    sqx_version: metadata.sqx_version.clone(),
+                    task_count: 0,
+                    active_task_count: 0,
+                    file_hash: Some(FileHash::new(hash.clone())),
+                    file_size: Some(meta.size),
+                    created_at: now,
+                    updated_at: now,
+                    last_seen_at: now,
+                    notes: String::new(),
+                };
+                apply_project_metadata(repo, &mut project, &metadata, now)?;
+                let id = repo.insert(&project)?;
+                repo.replace_tasks(id, &metadata.tasks)?;
+                repo.replace_databanks(id, &metadata.databanks)?;
+                repo.add_version(id, &bytes, &hash, meta.size as i64, VersionSource::Import)?;
+                repo.add_history(id, "import", None)?;
+                summary.added += 1;
+            }
+        }
+    }
+
+    Ok(summary)
+}
+
+/// Aplica los campos de metadatos (nombre, versión, conteos) a un proyecto.
+fn apply_project_metadata<R: CustomProjectRepository>(
+    _repo: &mut R,
+    project: &mut CustomProject,
+    metadata: &ProjectMetadata,
+    _now: i64,
+) -> Result<()> {
+    if !metadata.display_name.is_empty() {
+        project.display_name = metadata.display_name.clone();
+    }
+    project.sqx_version = metadata.sqx_version.clone();
+    project.task_count = metadata.tasks.len() as i64;
+    project.active_task_count = metadata.tasks.iter().filter(|t| t.active).count() as i64;
+    Ok(())
+}
+
+/// Borra los registros de proyectos cuyo `file_path` está dentro de `prefix`
+/// (solo la biblioteca; los `.cfx` físicos no se tocan).
+pub fn remove_projects_by_path_prefix<R: CustomProjectRepository>(
+    repo: &mut R,
+    prefix: &str,
+) -> Result<usize> {
+    let prefix = prefix
+        .trim_end_matches('\\')
+        .trim_end_matches('/')
+        .to_lowercase();
+    let projects = repo.list()?;
+    let mut removed = 0;
+    for p in projects {
+        let path = p
+            .file_path
+            .trim_end_matches('\\')
+            .trim_end_matches('/')
+            .to_lowercase();
+        if path == prefix
+            || path.starts_with(&format!("{prefix}\\"))
+            || path.starts_with(&format!("{prefix}/"))
+        {
+            repo.remove(p.id)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Lista los proyectos con el nombre de su carpeta fuente (para la UI).
+pub fn list_custom_project_items<R: CustomProjectRepository>(
+    repo: &R,
+    folder_names: &std::collections::HashMap<i64, String>,
+) -> Result<Vec<ProjectListItem>> {
+    let projects = repo.list()?;
+    Ok(projects
+        .into_iter()
+        .map(|project| {
+            let folder_name = folder_names
+                .get(&project.folder_id)
+                .cloned()
+                .unwrap_or_else(|| project.folder_id.to_string());
+            ProjectListItem { project, folder_name }
+        })
+        .collect())
+}
+
+/// Detalle de un proyecto para la ficha de la UI. Lee el `.cfx` del disco
+/// para extraer la configuración clave de cada tarea bajo demanda.
+pub fn get_custom_project_detail<
+    R: CustomProjectRepository,
+    FS: FileSystemPort,
+    P: CfxParser,
+>(
+    repo: &R,
+    folder_name: &str,
+    fs: &FS,
+    parser: &P,
+    project_id: i64,
+) -> Result<Option<CustomProjectDetail>> {
+    let project = match repo.get(project_id)? {
+        Some(p) => p,
+        None => return Ok(None),
+    };
+    let tasks = repo.list_tasks(project_id)?;
+    let databanks = repo.list_databanks(project_id)?;
+    let versions = repo.list_versions(project_id)?;
+
+    let mut task_details = Vec::new();
+    if let Ok(bytes) = fs.read_bytes(Path::new(&project.file_path)) {
+        if let Some(entries) = parser.read_task_xmls(&bytes) {
+            for task in &tasks {
+                if let Some(xml) = entries.get(&task.task_xml_file) {
+                    let mut detail = parser.parse_task_detail(xml);
+                    detail.task_xml_file = task.task_xml_file.clone();
+                    task_details.push(detail);
+                }
+            }
+        }
+    }
+
+    Ok(Some(CustomProjectDetail {
+        project,
+        folder_name: folder_name.to_string(),
+        tasks,
+        databanks,
+        versions,
+        task_details,
+    }))
+}
+
+/// Restaura una versión guardada del proyecto: hace snapshot de seguridad del
+/// estado actual (si cambió) y sobrescribe el archivo con el blob de la versión.
+pub fn restore_custom_project_version<
+    R: CustomProjectRepository,
+    FS: FileSystemPort,
+    H: HasherPort,
+    P: CfxParser,
+>(
+    repo: &mut R,
+    fs: &FS,
+    hasher: &H,
+    parser: &P,
+    project_id: i64,
+    version_id: i64,
+) -> Result<()> {
+    let project = repo
+        .get(project_id)?
+        .ok_or_else(|| Error::Message(format!("project {project_id} not found")))?;
+    let target = repo
+        .version_data(version_id)?
+        .ok_or_else(|| Error::Message(format!("version {version_id} not found")))?;
+    let path = Path::new(&project.file_path);
+
+    // Snapshot de seguridad del estado actual si difiere de lo registrado.
+    let current_bytes = fs.read_bytes(path)?;
+    let current_hash = hasher.sha256_hex(&current_bytes);
+    let latest_hash = repo
+        .latest_version(project_id)?
+        .map(|v| v.file_hash.as_str().to_string());
+    if latest_hash.as_deref() != Some(current_hash.as_str()) {
+        repo.add_version(
+            project_id,
+            &current_bytes,
+            &current_hash,
+            current_bytes.len() as i64,
+            VersionSource::Safety,
+        )?;
+    }
+
+    // Sobrescribe el archivo y re-sincroniza metadatos.
+    fs.write_bytes(path, &target)?;
+    let target_hash = hasher.sha256_hex(&target);
+    let target_meta = fs.meta(path)?;
+    let now = now_unix();
+    let metadata = parser.parse(&target).unwrap_or_default();
+
+    let mut updated = CustomProject {
+        file_hash: Some(FileHash::new(target_hash)),
+        file_size: Some(target_meta.size),
+        updated_at: now,
+        last_seen_at: now,
+        ..project
+    };
+    apply_project_metadata(repo, &mut updated, &metadata, now)?;
+    repo.update_metadata(&updated)?;
+    repo.replace_tasks(project_id, &metadata.tasks)?;
+    repo.replace_databanks(project_id, &metadata.databanks)?;
+    repo.add_history(
+        project_id,
+        "restore",
+        Some(&format!("version {version_id}")),
+    )?;
+    Ok(())
+}
+
+/// Duplica un proyecto: copia el archivo junto al original (nombre `COPY`),
+/// reescribe el atributo `name` interno del `<Project>` y lo registra.
+pub fn duplicate_custom_project<R: CustomProjectRepository, FS: FileSystemPort, P: CfxParser>(
+    repo: &mut R,
+    fs: &FS,
+    parser: &P,
+    project_id: i64,
+) -> Result<CustomProject> {
+    let project = repo
+        .get(project_id)?
+        .ok_or_else(|| Error::Message(format!("project {project_id} not found")))?;
+
+    let original_bytes = fs.read_bytes(Path::new(&project.file_path))?;
+
+    let dir = Path::new(&project.file_path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let stem = Path::new(&project.file_path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| project.display_name.clone());
+    let new_path = next_available_path(&dir, &stem, "COPY", "cfx");
+
+    // Reescribe el atributo `name` del primer `<Project ...>`.
+    let new_display = format!("{} COPY", project.display_name.trim_end());
+    let new_bytes = parser
+        .rewrite_project_name(&original_bytes, &new_display)
+        .unwrap_or_else(|| original_bytes.clone());
+    fs.write_bytes(Path::new(&new_path), &new_bytes)?;
+
+    let now = now_unix();
+    let file_name = Path::new(&new_path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let metadata = parser.parse(&new_bytes).unwrap_or_else(|| ProjectMetadata {
+        display_name: new_display,
+        ..ProjectMetadata::default()
+    });
+
+    let mut dup = CustomProject {
+        id: 0,
+        folder_id: project.folder_id,
+        file_path: new_path,
+        file_name,
+        display_name: metadata.display_name.clone(),
+        sqx_version: metadata.sqx_version.clone(),
+        task_count: 0,
+        active_task_count: 0,
+        file_hash: None,
+        file_size: Some(new_bytes.len() as u64),
+        created_at: now,
+        updated_at: now,
+        last_seen_at: now,
+        notes: String::new(),
+    };
+    apply_project_metadata(repo, &mut dup, &metadata, now)?;
+    let id = repo.insert(&dup)?;
+    repo.replace_tasks(id, &metadata.tasks)?;
+    repo.replace_databanks(id, &metadata.databanks)?;
+    let hash = dup
+        .file_hash
+        .as_ref()
+        .map(|h| h.as_str().to_string())
+        .unwrap_or_default();
+    repo.add_version(id, &new_bytes, &hash, new_bytes.len() as i64, VersionSource::Import)?;
+    repo.add_history(id, "duplicate", Some(&project.display_name))?;
+    repo.add_history(project_id, "duplicated_as", Some(&dup.display_name))?;
+
+    Ok(dup)
+}
+
+/// Devuelve una ruta libre `<dir>\<stem> COPY[ 2|3|...].cfx`.
+fn next_available_path(dir: &str, stem: &str, suffix: &str, ext: &str) -> String {
+    let base = if dir.is_empty() {
+        format!("{stem} {suffix}.{ext}")
+    } else {
+        format!("{dir}\\{stem} {suffix}.{ext}")
+    };
+    if !Path::new(&base).exists() {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let candidate = if dir.is_empty() {
+            format!("{stem} {suffix} {n}.{ext}")
+        } else {
+            format!("{dir}\\{stem} {suffix} {n}.{ext}")
+        };
+        if !Path::new(&candidate).exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 /// Tiempo Unix actual en segundos.
 pub fn now_unix() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1177,6 +1594,9 @@ mod tests {
         fn walk_strategy_files(&self, _root: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
             Ok(self.files.iter().map(|(p, _)| p.clone()).collect())
         }
+        fn walk_project_files(&self, _root: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
+            Ok(self.files.iter().map(|(p, _)| p.clone()).collect())
+        }
         fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
             self.files
                 .iter()
@@ -1193,6 +1613,9 @@ mod tests {
                     modified_at: 0,
                 })
                 .ok_or_else(|| Error::Io("missing".to_string()))
+        }
+        fn write_bytes(&self, _path: &Path, _bytes: &[u8]) -> Result<()> {
+            Ok(())
         }
     }
 
@@ -1649,5 +2072,402 @@ mod tests {
 
         delete_tag(&mut repo, t.id).unwrap();
         assert!(list_tags(&repo).unwrap().is_empty());
+    }
+
+    // ---- Proyectos personalizados (.cfx) ----
+
+    use sqx_domain::custom_project::{
+        CustomProject, CustomProjectFolder, CustomProjectHistoryEntry, ParsedDatabank, ParsedTask,
+        ProjectDatabank, ProjectMetadata, ProjectTask, ProjectVersion, ProjectTaskType,
+        VersionSource,
+    };
+    use crate::ports::{
+        CustomProjectRepository, CfxParser, TaskDetail,
+    };
+    use std::cell::RefCell;
+
+    /// Hash del contenido real (para distinguir cambios de contenido).
+    struct ContentHasher;
+    impl HasherPort for ContentHasher {
+        fn sha256_hex(&self, bytes: &[u8]) -> String {
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        }
+    }
+
+    /// Parser stub: produce metadatos a partir de un marcador en los bytes.
+    #[derive(Default)]
+    struct StubCfxParser;    impl CfxParser for StubCfxParser {
+        fn parse(&self, bytes: &[u8]) -> Option<ProjectMetadata> {
+            let text = String::from_utf8_lossy(bytes).to_string();
+            let name = text.lines().next().unwrap_or("").trim().to_string();
+            let task = ParsedTask {
+                position: 0,
+                task_type: ProjectTaskType::Build,
+                name: "Build".to_string(),
+                title: None,
+                active: true,
+                sample_name: None,
+                task_xml_file: "Build-Task3.xml".to_string(),
+            };
+            Some(ProjectMetadata {
+                display_name: if name.is_empty() { "Unnamed".to_string() } else { name },
+                sqx_version: Some("144.1".to_string()),
+                tasks: vec![task],
+                databanks: vec![ParsedDatabank {
+                    position: 0,
+                    name: "Results".to_string(),
+                    view: None,
+                    sync_type: None,
+                }],
+            })
+        }
+        fn parse_task_detail(&self, _xml: &str) -> TaskDetail {
+            TaskDetail {
+                task_xml_file: String::new(),
+                task_type: "Build".to_string(),
+                key_values: vec![("Símbolo".to_string(), "XAUUSD · H4".to_string())],
+                notes_html: None,
+            }
+        }
+        fn read_task_xmls(&self, _bytes: &[u8]) -> Option<HashMap<String, String>> {
+            let mut map = HashMap::new();
+            map.insert("Build-Task3.xml".to_string(), "<xml/>".to_string());
+            Some(map)
+        }
+        fn rewrite_project_name(&self, bytes: &[u8], new_name: &str) -> Option<Vec<u8>> {
+            let text = String::from_utf8_lossy(bytes).to_string();
+            let first = text.lines().next().unwrap_or("").to_string();
+            Some(format!("{new_name}\n{first}").into_bytes())
+        }
+    }
+
+    /// Filesystem mutable para probar restore/duplicate.
+    #[derive(Default)]
+    struct WritableFs {
+        files: RefCell<HashMap<PathBuf, Vec<u8>>>,
+    }
+    impl FileSystemPort for WritableFs {
+        fn walk_strategy_files(&self, _r: &Path, _rec: bool) -> Result<Vec<PathBuf>> {
+            Ok(self.files.borrow().keys().cloned().collect())
+        }
+        fn walk_project_files(&self, _r: &Path, _rec: bool) -> Result<Vec<PathBuf>> {
+            Ok(self.files.borrow().keys().cloned().collect())
+        }
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+            self.files
+                .borrow()
+                .get(path)
+                .cloned()
+                .ok_or_else(|| Error::Io(format!("missing {}", path.display())))
+        }
+        fn meta(&self, path: &Path) -> Result<crate::ports::ScanFileMeta> {
+            Ok(crate::ports::ScanFileMeta {
+                size: self.files.borrow().get(path).map(|b| b.len() as u64).unwrap_or(0),
+                modified_at: 0,
+            })
+        }
+        fn write_bytes(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+            self.files
+                .borrow_mut()
+                .insert(path.to_path_buf(), bytes.to_vec());
+            Ok(())
+        }
+    }
+
+    /// Repositorio de proyectos en memoria.
+    #[derive(Default)]
+    struct MemCustomProjectRepo {
+        projects: Vec<CustomProject>,
+        tasks: HashMap<i64, Vec<ProjectTask>>,
+        databanks: HashMap<i64, Vec<ProjectDatabank>>,
+        versions: HashMap<i64, Vec<(ProjectVersion, Vec<u8>)>>,
+        history: HashMap<i64, Vec<CustomProjectHistoryEntry>>,
+        next_id: i64,
+    }
+    impl MemCustomProjectRepo {
+        fn version_count(&self, project_id: i64) -> usize {
+            self.versions.get(&project_id).map(|v| v.len()).unwrap_or(0)
+        }
+    }
+    impl CustomProjectRepository for MemCustomProjectRepo {
+        fn by_path(&self, file_path: &str) -> Result<Option<CustomProject>> {
+            Ok(self
+                .projects
+                .iter()
+                .find(|p| p.file_path == file_path)
+                .cloned())
+        }
+        fn insert(&mut self, project: &CustomProject) -> Result<i64> {
+            self.next_id += 1;
+            let mut p = project.clone();
+            p.id = self.next_id;
+            self.projects.push(p);
+            Ok(self.next_id)
+        }
+        fn get(&self, id: i64) -> Result<Option<CustomProject>> {
+            Ok(self.projects.iter().find(|p| p.id == id).cloned())
+        }
+        fn list(&self) -> Result<Vec<CustomProject>> {
+            Ok(self.projects.clone())
+        }
+        fn list_by_folder(&self, folder_id: i64) -> Result<Vec<CustomProject>> {
+            Ok(self
+                .projects
+                .iter()
+                .filter(|p| p.folder_id == folder_id)
+                .cloned()
+                .collect())
+        }
+        fn remove(&mut self, id: i64) -> Result<()> {
+            self.projects.retain(|p| p.id != id);
+            self.tasks.remove(&id);
+            self.databanks.remove(&id);
+            self.versions.remove(&id);
+            self.history.remove(&id);
+            Ok(())
+        }
+        fn remove_by_path_prefix(&mut self, _prefix: &str) -> Result<()> {
+            Ok(())
+        }
+        fn set_notes(&mut self, _id: i64, _notes: &str) -> Result<()> {
+            Ok(())
+        }
+        fn mark_seen_by_path(&mut self, _file_path: &str) -> Result<()> {
+            Ok(())
+        }
+        fn update_metadata(&mut self, project: &CustomProject) -> Result<()> {
+            if let Some(slot) = self.projects.iter_mut().find(|p| p.id == project.id) {
+                *slot = project.clone();
+            }
+            Ok(())
+        }
+        fn replace_tasks(&mut self, project_id: i64, tasks: &[ParsedTask]) -> Result<()> {
+            self.tasks.insert(
+                project_id,
+                tasks
+                    .iter()
+                    .map(|t| ProjectTask {
+                        id: 0,
+                        project_id,
+                        position: t.position,
+                        task_type: t.task_type,
+                        name: t.name.clone(),
+                        title: t.title.clone(),
+                        active: t.active,
+                        sample_name: t.sample_name.clone(),
+                        task_xml_file: t.task_xml_file.clone(),
+                    })
+                    .collect(),
+            );
+            Ok(())
+        }
+        fn list_tasks(&self, project_id: i64) -> Result<Vec<ProjectTask>> {
+            Ok(self.tasks.get(&project_id).cloned().unwrap_or_default())
+        }
+        fn replace_databanks(&mut self, project_id: i64, databanks: &[ParsedDatabank]) -> Result<()> {
+            self.databanks.insert(
+                project_id,
+                databanks
+                    .iter()
+                    .map(|d| ProjectDatabank {
+                        id: 0,
+                        project_id,
+                        position: d.position,
+                        name: d.name.clone(),
+                        view: d.view.clone(),
+                        sync_type: d.sync_type.clone(),
+                    })
+                    .collect(),
+            );
+            Ok(())
+        }
+        fn list_databanks(&self, project_id: i64) -> Result<Vec<ProjectDatabank>> {
+            Ok(self.databanks.get(&project_id).cloned().unwrap_or_default())
+        }
+        fn latest_version(&self, project_id: i64) -> Result<Option<ProjectVersion>> {
+            Ok(self
+                .versions
+                .get(&project_id)
+                .and_then(|v| v.last())
+                .map(|(ver, _)| ver.clone()))
+        }
+        fn add_version(
+            &mut self,
+            project_id: i64,
+            data: &[u8],
+            hash: &str,
+            size_bytes: i64,
+            source: VersionSource,
+        ) -> Result<ProjectVersion> {
+            let no = self
+                .versions
+                .get(&project_id)
+                .and_then(|v| v.last())
+                .map(|(v, _)| v.version_no + 1)
+                .unwrap_or(1);
+            let ver = ProjectVersion {
+                id: no,
+                project_id,
+                version_no: no,
+                file_hash: FileHash::new(hash),
+                size_bytes,
+                source,
+                created_at: now_unix(),
+            };
+            self.versions.entry(project_id).or_default().push((ver.clone(), data.to_vec()));
+            Ok(ver)
+        }
+        fn list_versions(&self, project_id: i64) -> Result<Vec<ProjectVersion>> {
+            let mut versions: Vec<ProjectVersion> = self
+                .versions
+                .get(&project_id)
+                .map(|v| v.iter().map(|(ver, _)| ver.clone()).collect())
+                .unwrap_or_default();
+            // Orden consistente con el repo real (más reciente primero).
+            versions.reverse();
+            Ok(versions)
+        }
+        fn version_data(&self, version_id: i64) -> Result<Option<Vec<u8>>> {
+            Ok(self
+                .versions
+                .values()
+                .flatten()
+                .find(|(ver, _)| ver.id == version_id)
+                .map(|(_, data)| data.clone()))
+        }
+        fn add_history(&mut self, project_id: i64, action: &str, detail: Option<&str>) -> Result<()> {
+            self.history.entry(project_id).or_default().push(
+                CustomProjectHistoryEntry {
+                    id: 0,
+                    project_id,
+                    action: action.to_string(),
+                    detail: detail.map(|s| s.to_string()),
+                    created_at: now_unix(),
+                },
+            );
+            Ok(())
+        }
+        fn list_history(&self, project_id: i64) -> Result<Vec<CustomProjectHistoryEntry>> {
+            Ok(self.history.get(&project_id).cloned().unwrap_or_default())
+        }
+    }
+
+    #[test]
+    fn scan_custom_projects_creates_version_on_change() {
+        let folder = CustomProjectFolder {
+            id: 1,
+            path: "C:\\Projects".to_string(),
+            name: "Projects".to_string(),
+            recursive: true,
+            enabled: true,
+            last_scan_at: None,
+        };
+        let fs = WritableFs::default();
+        let path = PathBuf::from("C:\\Projects\\Mine.cfx");
+        fs.files.borrow_mut().insert(path.clone(), b"Version A\n".to_vec());
+        let hasher = ContentHasher;
+        let parser = StubCfxParser;
+        let mut repo = MemCustomProjectRepo::default();
+
+        let mut progress = |_p: usize, _t: usize| {};
+        let s1 = scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
+        assert_eq!(s1.added, 1);
+        assert_eq!(repo.projects.len(), 1);
+        assert_eq!(repo.version_count(1), 1);
+        assert_eq!(repo.projects[0].display_name, "Version A");
+        assert_eq!(repo.list_versions(1).unwrap()[0].source, VersionSource::Import);
+
+        // Cambia el contenido -> nuevo scan crea una versión SCAN.
+        fs.files.borrow_mut().insert(path.clone(), b"Version B\n".to_vec());
+        let s2 = scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
+        assert_eq!(s2.added, 0);
+        assert_eq!(s2.updated, 1);
+        assert_eq!(repo.version_count(1), 2);
+        assert_eq!(repo.projects[0].display_name, "Version B");
+        assert_eq!(repo.list_versions(1).unwrap()[0].source, VersionSource::Scan);
+
+        // Sin cambios -> no se crea versión nueva.
+        let s3 = scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
+        assert_eq!(s3.updated, 0);
+        assert_eq!(repo.version_count(1), 2);
+    }
+
+    #[test]
+    fn restore_saves_safety_snapshot_then_writes_old_version() {
+        let fs = WritableFs::default();
+        let path = PathBuf::from("C:\\Projects\\Mine.cfx");
+        fs.files.borrow_mut().insert(path.clone(), b"Current\n".to_vec());
+        let hasher = ContentHasher;
+        let parser = StubCfxParser;
+        let mut repo = MemCustomProjectRepo::default();
+
+        let folder = CustomProjectFolder { id: 1, path: "C:\\Projects".into(), name: "P".into(), recursive: true, enabled: true, last_scan_at: None };
+        let mut progress = |_p: usize, _t: usize| {};
+        scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
+        assert_eq!(repo.projects.len(), 1);
+        let pid = repo.projects[0].id;
+        assert_eq!(repo.version_count(pid), 1);
+
+        // Estado actual en disco difiere del último snapshot.
+        fs.files.borrow_mut().insert(path.clone(), b"NEWER\n".to_vec());
+        restore_custom_project_version(&mut repo, &fs, &hasher, &parser, pid, 1).unwrap();
+
+        // Se guardó un snapshot SAFETY y el archivo volvió al contenido v1.
+        assert_eq!(repo.version_count(pid), 2);
+        assert_eq!(repo.list_versions(pid).unwrap()[0].source, VersionSource::Safety);
+        assert_eq!(fs.files.borrow()[&path], b"Current\n");
+    }
+
+    #[test]
+    fn duplicate_registers_copy_with_renamed_internal_name() {
+        let fs = WritableFs::default();
+        let path = PathBuf::from("C:\\Projects\\Mine.cfx");
+        fs.files.borrow_mut().insert(path.clone(), b"Mine\n".to_vec());
+        let hasher = ContentHasher;
+        let parser = StubCfxParser;
+        let mut repo = MemCustomProjectRepo::default();
+
+        let folder = CustomProjectFolder { id: 1, path: "C:\\Projects".into(), name: "P".into(), recursive: true, enabled: true, last_scan_at: None };
+        let mut progress = |_p: usize, _t: usize| {};
+        scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
+        let pid = repo.projects[0].id;
+        assert_eq!(repo.projects[0].display_name, "Mine");
+
+        let dup = duplicate_custom_project(&mut repo, &fs, &parser, pid).unwrap();
+        assert_eq!(repo.projects.len(), 2);
+        assert_eq!(dup.file_name, "Mine COPY.cfx");
+        assert_eq!(dup.display_name, "Mine COPY");
+        assert_eq!(dup.task_count, 1);
+        // El archivo duplicado se escribió en disco.
+        assert!(fs.files.borrow().keys().any(|p| p.to_string_lossy().ends_with("Mine COPY.cfx")));
+        // Historial del origen y del duplicado.
+        assert_eq!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"), true);
+    }
+
+    #[test]
+    fn detail_includes_task_details_with_matching_file_names() {
+        let fs = WritableFs::default();
+        let path = PathBuf::from("C:\\Projects\\Mine.cfx");
+        fs.files.borrow_mut().insert(path.clone(), b"Mine\n".to_vec());
+        let hasher = ContentHasher;
+        let parser = StubCfxParser;
+        let mut repo = MemCustomProjectRepo::default();
+
+        let folder = CustomProjectFolder { id: 1, path: "C:\\Projects".into(), name: "P".into(), recursive: true, enabled: true, last_scan_at: None };
+        let mut progress = |_p: usize, _t: usize| {};
+        scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
+        let pid = repo.projects[0].id;
+
+        let detail = get_custom_project_detail(&repo, "P", &fs, &parser, pid)
+            .unwrap()
+            .expect("detail");
+        // El detalle de la tarea debe llegar con el nombre de archivo de la tarea,
+        // para que la UI pueda emparejarlo con la tarea correspondiente.
+        assert_eq!(detail.task_details.len(), 1);
+        assert_eq!(detail.task_details[0].task_xml_file, "Build-Task3.xml");
+        assert_eq!(
+            detail.task_details[0].key_values,
+            vec![("Símbolo".to_string(), "XAUUSD · H4".to_string())]
+        );
     }
 }

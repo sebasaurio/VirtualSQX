@@ -5,11 +5,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { Columns3, Download, LayoutGrid, Rows3, Settings, Trash2 } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
+import { usePersistedState } from "./hooks/usePersistedState";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FacetFilters } from "./components/FacetFilters";
 import { OrphansView } from "./components/OrphansView";
+import { ProjectDetailPanel } from "./components/ProjectDetailPanel";
+import { ProjectsView } from "./components/ProjectsView";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
 import { SettingsModal } from "./components/SettingsModal";
@@ -46,6 +49,8 @@ export default function App() {
   const duplicates = useUiStore((s) => s.duplicates);
   const recent = useUiStore((s) => s.recent);
   const orphans = useUiStore((s) => s.orphans);
+  const projectsView = useUiStore((s) => s.projectsView);
+  const selectedProjectId = useUiStore((s) => s.selectedProjectId);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
   const setRecent = useUiStore((s) => s.setRecent);
@@ -55,16 +60,23 @@ export default function App() {
   const setInstrument = useUiStore((s) => s.setInstrument);
   const setBroker = useUiStore((s) => s.setBroker);
   const setDuplicates = useUiStore((s) => s.setDuplicates);
+  const setProjectsView = useUiStore((s) => s.setProjectsView);
+  const setSelectedProjectId = useUiStore((s) => s.setSelectedProjectId);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [scanningAll, setScanningAll] = useState(false);
+  const [scanningProjectId, setScanningProjectId] = useState<number | null>(null);
+  const [scanningAllProjects, setScanningAllProjects] = useState(false);
   const [watching, setWatching] = useState(false);
   const [activeDrag, setActiveDrag] = useState<Strategy | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [sortBy, setSortBy] = useState<SortKey>("name");
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
-  const [viewMode, setViewMode] = useState<"grid" | "list" | "board">("grid");
+  const [sortBy, setSortBy] = usePersistedState<SortKey>("sqx.prefs.strategies.sortBy", "name");
+  const [sortDir, setSortDir] = usePersistedState<SortDir>("sqx.prefs.strategies.sortDir", "asc");
+  const [viewMode, setViewMode] = usePersistedState<"grid" | "list" | "board">(
+    "sqx.prefs.strategies.viewMode",
+    "grid",
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedStrategyId, setSelectedStrategyId] = useState<number | null>(null);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
@@ -134,6 +146,16 @@ export default function App() {
     queryFn: api.libraryFacets,
   });
 
+  const projectFoldersQuery = useQuery({
+    queryKey: ["project_folders"],
+    queryFn: api.listCustomProjectFolders,
+  });
+
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: api.listCustomProjects,
+  });
+
   const strategiesQuery = useQuery({
     queryKey: [
       "strategies",
@@ -183,6 +205,11 @@ export default function App() {
     const unlisten = listen("library-changed", () => {
       queryClient.invalidateQueries();
     });
+    const unlistenProjects = listen("projects-changed", () => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["project_folders"] });
+      queryClient.invalidateQueries({ queryKey: ["project_detail"] });
+    });
     const unlistenProgress = listen<ScanProgress>("scan-progress", (event) => {
       setScanProgress(event.payload);
     });
@@ -191,6 +218,7 @@ export default function App() {
     });
     return () => {
       unlisten.then((fn) => fn());
+      unlistenProjects.then((fn) => fn());
       unlistenProgress.then((fn) => fn());
       unlistenDone.then((fn) => fn());
     };
@@ -398,6 +426,91 @@ export default function App() {
     onSuccess: invalidateAll,
   });
 
+  const invalidateProjects = () => {
+    queryClient.invalidateQueries({ queryKey: ["projects"] });
+    queryClient.invalidateQueries({ queryKey: ["project_folders"] });
+    queryClient.invalidateQueries({ queryKey: ["project_detail"] });
+    queryClient.invalidateQueries({ queryKey: ["project_history"] });
+  };
+
+  const addProjectFolderMutation = useMutation({
+    mutationFn: async () => {
+      const path = await api.pickFolder();
+      if (!path) return null;
+      setScanningAllProjects(true);
+      try {
+        return await api.addCustomProjectFolder(path, true);
+      } finally {
+        setScanningAllProjects(false);
+      }
+    },
+    onSuccess: (folder) => {
+      if (!folder) return;
+      api.startWatchingProjects();
+      invalidateProjects();
+    },
+  });
+
+  const scanProjectFolderMutation = useMutation({
+    mutationFn: async (id: number) => {
+      setScanningProjectId(id);
+      try {
+        return await api.scanCustomProjectFolder(id);
+      } finally {
+        setScanningProjectId(null);
+      }
+    },
+    onSuccess: invalidateProjects,
+  });
+
+  const scanAllProjectFoldersMutation = useMutation({
+    mutationFn: async () => {
+      setScanningAllProjects(true);
+      try {
+        return await api.scanAllCustomProjectFolders();
+      } finally {
+        setScanningAllProjects(false);
+      }
+    },
+    onSuccess: invalidateProjects,
+  });
+
+  const deleteProjectFolderMutation = useMutation({
+    mutationFn: (id: number) => api.removeCustomProjectFolder(id),
+    onSuccess: () => {
+      api.startWatchingProjects();
+      invalidateProjects();
+    },
+  });
+
+  const duplicateProjectMutation = useMutation({
+    mutationFn: (projectId: number) => api.duplicateCustomProject(projectId),
+    onSuccess: invalidateProjects,
+  });
+
+  const restoreVersionMutation = useMutation({
+    mutationFn: ({ projectId, versionId }: { projectId: number; versionId: number }) =>
+      api.restoreCustomProjectVersion(projectId, versionId),
+    onSuccess: invalidateProjects,
+  });
+
+  const projectNotesMutation = useMutation({
+    mutationFn: ({ projectId, notes }: { projectId: number; notes: string }) =>
+      api.setCustomProjectNotes(projectId, notes),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["project_detail"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+
+  const removeProjectMutation = useMutation({
+    mutationFn: (projectId: number) => api.removeCustomProject(projectId),
+    onSuccess: () => {
+      if (useUiStore.getState().selectedProjectId != null) setSelectedProjectId(null);
+      invalidateProjects();
+    },
+  });
+
   const unorganizedCount =
     statsQuery.data?.by_status.find((c) => c.status === "UNORGANIZED")?.count ?? 0;
 
@@ -583,6 +696,24 @@ export default function App() {
             orphans={orphans}
             onSelectOrphans={() => setOrphans(true)}
             orphansCount={orphanItems.length}
+            projectsView={projectsView}
+            onSelectProjects={() => setProjectsView(true)}
+            projectFolders={projectFoldersQuery.data ?? []}
+            onAddProjectFolder={addProjectFolderMutation.mutateAsync}
+            onScanProjectFolder={scanProjectFolderMutation.mutate}
+            onScanAllProjectFolders={() => scanAllProjectFoldersMutation.mutate()}
+            onDeleteProjectFolder={(folderId) => {
+              if (
+                window.confirm(
+                  "¿Quitar esta carpeta de proyectos? Se borrarán de la biblioteca sus proyectos. " +
+                    "No se borra ningún archivo .cfx de tu disco.",
+                )
+              ) {
+                deleteProjectFolderMutation.mutate(folderId);
+              }
+            }}
+            projectScanningId={scanningProjectId}
+            projectScanningAll={scanningAllProjects}
             onCreateFolder={(name, parentId) =>
               api.createVirtualFolder(name, parentId).then(() => invalidateAll())
             }
@@ -682,13 +813,13 @@ export default function App() {
             )}
             <header className="mb-3 flex items-baseline justify-between">
               <h2 className="text-sm font-semibold">
-                {folderName}
+                {projectsView ? "Proyectos" : folderName}
                 {debouncedSearch && (
                   <span className="ml-2 font-normal text-muted">— «{debouncedSearch}»</span>
                 )}
               </h2>
               <div className="flex items-center gap-3">
-                {!duplicates && !orphans && (
+                {!duplicates && !orphans && !projectsView && (
                   <button
                     onClick={toggleSelectMode}
                     className={`rounded-md px-2 py-1 text-xs transition ${
@@ -700,7 +831,7 @@ export default function App() {
                     {selectMode ? "Salir de selección" : "Seleccionar"}
                   </button>
                 )}
-                {folderId === null && !duplicates && !recent && !orphans && unorganizedCount > 0 && (
+                {folderId === null && !duplicates && !recent && !orphans && !projectsView && unorganizedCount > 0 && (
                   <button
                     onClick={() => {
                       if (
@@ -719,7 +850,7 @@ export default function App() {
                     Borrar no organizadas ({unorganizedCount})
                   </button>
                 )}
-                {!duplicates && (
+                {!duplicates && !projectsView && (
                   <SortControl
                     sortBy={sortBy}
                     sortDir={sortDir}
@@ -729,7 +860,7 @@ export default function App() {
                     }}
                   />
                 )}
-                {!duplicates && (
+                {!duplicates && !projectsView && (
                   <button
                     onClick={exportCsv}
                     className="rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
@@ -738,7 +869,7 @@ export default function App() {
                     <Download className="h-4 w-4" />
                   </button>
                 )}
-                {!duplicates && (
+                {!duplicates && !projectsView && (
                   <div className="flex items-center rounded-md border border-border">
                     <button
                       onClick={() => setViewMode("grid")}
@@ -776,21 +907,23 @@ export default function App() {
                   </div>
                 )}
                 <span className="text-xs text-muted">
-                  {duplicates
-                    ? `${visibleGroups.reduce((a, g) => a + g.count, 0)} estrategias`
-                    : orphans
-                      ? `${visibleOrphans.length} huérfanos`
-                      : recent
-                        ? `${visibleRecent.length} estrategias`
-                        : instrument || broker
-                          ? `${strategiesQuery.data?.length ?? "…"} de ${
-                              statsQuery.data?.total ?? "…"
-                            } estrategias`
-                          : `${strategiesQuery.data?.length ?? "…"} estrategias`}
+                  {projectsView
+                    ? `${projectsQuery.data?.length ?? "…"} proyectos`
+                    : duplicates
+                      ? `${visibleGroups.reduce((a, g) => a + g.count, 0)} estrategias`
+                      : orphans
+                        ? `${visibleOrphans.length} huérfanos`
+                        : recent
+                          ? `${visibleRecent.length} estrategias`
+                          : instrument || broker
+                            ? `${strategiesQuery.data?.length ?? "…"} de ${
+                                statsQuery.data?.total ?? "…"
+                              } estrategias`
+                            : `${strategiesQuery.data?.length ?? "…"} estrategias`}
                 </span>
               </div>
             </header>
-            {selectMode && !duplicates && (
+            {selectMode && !duplicates && !projectsView && (
               <div className="mb-3">
                 <SelectionToolbar
                   count={selectedIds.size}
@@ -808,7 +941,7 @@ export default function App() {
                 />
               </div>
             )}
-            {!duplicates && !recent && !orphans && (
+            {!duplicates && !recent && !orphans && !projectsView && (
               <div className="mb-3 space-y-2">
                 {viewMode !== "board" && (
                   <StatusFilter
@@ -830,7 +963,17 @@ export default function App() {
                 )}
               </div>
             )}
-            {orphans ? (
+            {projectsView ? (
+              <ProjectsView
+                items={projectsQuery.data ?? []}
+                search={debouncedSearch}
+                onOpen={setSelectedProjectId}
+                onDuplicate={(projectId) => duplicateProjectMutation.mutate(projectId)}
+                onOpenFile={(filePath) => api.openCustomProjectFile(filePath)}
+                onRevealFile={(filePath) => api.revealCustomProjectFile(filePath)}
+                onRemove={(projectId) => removeProjectMutation.mutate(projectId)}
+              />
+            ) : orphans ? (
               <OrphansView
                 items={visibleOrphans}
                 onRemove={(strategyId) => removeStrategyMutation.mutate(strategyId)}
@@ -909,6 +1052,20 @@ export default function App() {
               onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
               onOpenFile={(filePath) => api.openStrategyFile(filePath)}
               onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+            />
+          )}
+          {selectedProjectId != null && (
+            <ProjectDetailPanel
+              projectId={selectedProjectId}
+              onClose={() => setSelectedProjectId(null)}
+              onRestore={(projectId, versionId) =>
+                restoreVersionMutation.mutate({ projectId, versionId })
+              }
+              onDuplicate={(projectId) => duplicateProjectMutation.mutate(projectId)}
+              onOpenFile={(filePath) => api.openCustomProjectFile(filePath)}
+              onRevealFile={(filePath) => api.revealCustomProjectFile(filePath)}
+              onNotesChange={(projectId, notes) => projectNotesMutation.mutate({ projectId, notes })}
+              onRemove={(projectId) => removeProjectMutation.mutate(projectId)}
             />
           )}
         </div>

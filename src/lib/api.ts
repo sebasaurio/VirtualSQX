@@ -4,10 +4,16 @@ import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type {
   Collection,
   CollectionCount,
+  CustomProject,
+  CustomProjectDetail,
+  CustomProjectFolder,
   DuplicateGroup,
   FolderCount,
   LibraryFacets,
   LibraryStats,
+  ProjectHistoryEntry,
+  ProjectListItem,
+  ProjectVersion,
   ScanSummary,
   SourceFolder,
   StrategyHistoryEntry,
@@ -226,4 +232,50 @@ export const api = {
     });
     return picked === null ? null : String(picked);
   },
+
+  listCustomProjectFolders: () => call<CustomProjectFolder[]>("list_custom_project_folders"),
+
+  addCustomProjectFolder: (path: string, recursive = true) =>
+    call<CustomProjectFolder>("add_custom_project_folder", { path, recursive }),
+
+  scanCustomProjectFolder: (folderId: number) =>
+    call<ScanSummary>("scan_custom_project_folder", { folderId }),
+
+  scanAllCustomProjectFolders: () => call<ScanSummary>("scan_all_custom_project_folders"),
+
+  removeCustomProjectFolder: (folderId: number) =>
+    call<void>("remove_custom_project_folder", { folderId }),
+
+  listCustomProjects: () => call<ProjectListItem[]>("list_custom_projects"),
+
+  getCustomProjectDetail: (projectId: number) =>
+    call<CustomProjectDetail | null>("get_custom_project_detail", { projectId }),
+
+  setCustomProjectNotes: (projectId: number, notes: string) =>
+    call<void>("set_custom_project_notes", { projectId, notes }),
+
+  removeCustomProject: (projectId: number) =>
+    call<void>("remove_custom_project", { projectId }),
+
+  listCustomProjectVersions: (projectId: number) =>
+    call<ProjectVersion[]>("list_custom_project_versions", { projectId }),
+
+  restoreCustomProjectVersion: (projectId: number, versionId: number) =>
+    call<void>("restore_custom_project_version", { projectId, versionId }),
+
+  duplicateCustomProject: (projectId: number) =>
+    call<CustomProject>("duplicate_custom_project", { projectId }),
+
+  listCustomProjectHistory: (projectId: number) =>
+    call<ProjectHistoryEntry[]>("list_custom_project_history", { projectId }),
+
+  openCustomProjectFile: (filePath: string) =>
+    call<void>("open_custom_project_file", { filePath }),
+
+  revealCustomProjectFile: (filePath: string) =>
+    call<void>("reveal_custom_project_file", { filePath }),
+
+  startWatchingProjects: () => call<void>("start_watching_projects"),
+
+  isWatchingProjects: () => call<boolean>("is_watching_projects"),
 };

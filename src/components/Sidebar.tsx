@@ -3,6 +3,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import {
+  Boxes,
   Check,
   ChevronDown,
   ChevronUp,
@@ -25,6 +26,7 @@ import {
 import type {
   Collection,
   CollectionCount,
+  CustomProjectFolder,
   FolderCount,
   LibraryStats,
   SourceFolder,
@@ -239,6 +241,53 @@ function SourceFolderListItem({ folder, onScan, onDelete, scanning }: SourceFold
 }
 
 // ---------------------------------------------------------------------------
+// Sección de carpetas fuente de proyectos
+// ---------------------------------------------------------------------------
+
+interface ProjectFolderListItemProps {
+  folder: CustomProjectFolder;
+  onScan: (id: number) => void;
+  onDelete: (id: number) => void;
+  scanning: boolean;
+}
+
+function ProjectFolderListItem({ folder, onScan, onDelete, scanning }: ProjectFolderListItemProps) {
+  return (
+    <li className="group rounded-md px-2 py-1.5 text-sm text-foreground/80 hover:bg-surface-2">
+      <div className="flex items-center gap-2">
+        <Boxes className="h-3.5 w-3.5 shrink-0 text-muted" />
+        <span className="truncate font-medium">{folder.name}</span>
+        <span className="ml-auto hidden shrink-0 items-center gap-0.5 group-hover:flex">
+          <button
+            className="rounded p-1 text-muted transition hover:text-red-400"
+            title="Quitar carpeta de proyectos (no borra archivos)"
+            onClick={() => onDelete(folder.id)}
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </span>
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-2 pl-5.5">
+        <span className="truncate text-xs text-muted" title={folder.path}>
+          {folder.path}
+        </span>
+        <button
+          className="shrink-0 rounded p-1 text-muted opacity-0 transition hover:text-accent group-hover:opacity-100 disabled:opacity-30"
+          title="Escanear carpeta de proyectos"
+          disabled={scanning}
+          onClick={() => onScan(folder.id)}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
+        </button>
+      </div>
+      <div className="pl-5.5 text-xs text-muted/70">
+        Último scan: {formatRelative(folder.last_scan_at)}
+      </div>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Fila de colección (seleccionable + droppable + renombrable/borrable)
 // ---------------------------------------------------------------------------
 
@@ -394,6 +443,15 @@ interface SidebarProps {
   orphans: boolean;
   onSelectOrphans: () => void;
   orphansCount: number;
+  projectsView: boolean;
+  onSelectProjects: () => void;
+  projectFolders: CustomProjectFolder[];
+  onAddProjectFolder: () => Promise<unknown>;
+  onScanProjectFolder: (id: number) => void;
+  onScanAllProjectFolders: () => void;
+  onDeleteProjectFolder: (id: number) => void;
+  projectScanningId: number | null;
+  projectScanningAll: boolean;
   onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
   onRenameFolder: (folderId: number, newName: string) => Promise<unknown>;
   onDeleteFolder: (folderId: number) => Promise<unknown>;
@@ -440,6 +498,15 @@ export function Sidebar({
   orphans,
   onSelectOrphans,
   orphansCount,
+  projectsView,
+  onSelectProjects,
+  projectFolders,
+  onAddProjectFolder,
+  onScanProjectFolder,
+  onScanAllProjectFolders,
+  onDeleteProjectFolder,
+  projectScanningId,
+  projectScanningAll,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -620,6 +687,19 @@ export function Sidebar({
               {duplicatesCount}
             </span>
           )}
+        </div>
+
+        {/* Proyectos: proyectos personalizados (.cfx) del Builder */}
+        <div
+          onClick={onSelectProjects}
+          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
+            projectsView
+              ? "bg-surface-2 font-medium text-accent"
+              : "text-foreground/80 hover:bg-surface-2"
+          }`}
+        >
+          <Boxes className={`h-4 w-4 ${projectsView ? "text-accent" : "text-muted"}`} />
+          <span className="min-w-0 flex-1 truncate">Proyectos</span>
         </div>
 
         {creating && (
@@ -842,6 +922,49 @@ export function Sidebar({
                 onScan={onScan}
                 onDelete={onDeleteSourceFolder}
                 scanning={scanningId === folder.id}
+              />
+            ))}
+          </ul>
+        )}
+
+        {/* Carpetas de proyectos (.cfx) */}
+        <div className="mt-4 mb-1 flex items-center justify-between px-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Carpetas de proyectos
+          </span>
+          <span className="flex items-center gap-0.5">
+            <button
+              className="rounded p-1 text-muted transition hover:text-accent disabled:opacity-30"
+              title="Escanear todas las carpetas de proyectos"
+              disabled={projectScanningAll}
+              onClick={onScanAllProjectFolders}
+            >
+              <RefreshCw className={`h-4 w-4 ${projectScanningAll ? "animate-spin" : ""}`} />
+            </button>
+            <button
+              className="rounded p-1 text-muted transition hover:text-accent"
+              title="Añadir carpeta de proyectos (.cfx)"
+              onClick={onAddProjectFolder}
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </span>
+        </div>
+
+        {projectFolders.length === 0 ? (
+          <p className="px-1.5 py-2 text-xs leading-relaxed text-muted">
+            Sin carpetas. Añade donde SQX guarda los proyectos (.cfx), por ejemplo
+            D:\Trading\CustomProjects.
+          </p>
+        ) : (
+          <ul className="space-y-1">
+            {projectFolders.map((folder) => (
+              <ProjectFolderListItem
+                key={folder.id}
+                folder={folder}
+                onScan={onScanProjectFolder}
+                onDelete={onDeleteProjectFolder}
+                scanning={projectScanningId === folder.id}
               />
             ))}
           </ul>

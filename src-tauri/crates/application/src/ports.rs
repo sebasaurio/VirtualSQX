@@ -4,6 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use sqx_domain::collections::Collection;
+use sqx_domain::custom_project::{
+    CustomProject, CustomProjectHistoryEntry, CustomProjectFolder, ParsedDatabank, ParsedTask,
+    ProjectDatabank, ProjectMetadata, ProjectTask, ProjectVersion, VersionSource,
+};
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Strategy, StrategyMetadata, StrategyStatus};
 use sqx_domain::tags::Tag;
@@ -178,8 +182,12 @@ pub trait SourceFolderRepository {
 /// Acceso al filesystem. En la app real, Windows; en tests, un temp dir.
 pub trait FileSystemPort {
     fn walk_strategy_files(&self, root: &Path, recursive: bool) -> Result<Vec<PathBuf>>;
+    /// Descubre archivos de proyectos `.cfx` bajo una carpeta raíz.
+    fn walk_project_files(&self, root: &Path, recursive: bool) -> Result<Vec<PathBuf>>;
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>>;
     fn meta(&self, path: &Path) -> Result<ScanFileMeta>;
+    /// Escribe los bytes dados a la ruta (creando directorios padre).
+    fn write_bytes(&self, path: &Path, bytes: &[u8]) -> Result<()>;
 }
 
 /// Entrada del historial de una estrategia.
@@ -208,3 +216,94 @@ pub trait HasherPort {
 pub trait SqxParser {
     fn parse(&self, bytes: &[u8]) -> Option<StrategyMetadata>;
 }
+
+// ---------------------------------------------------------------------------
+// Proyectos personalizados (.cfx)
+// ---------------------------------------------------------------------------
+
+/// Acceso a la persistencia de carpetas fuente de proyectos.
+pub trait CustomProjectFolderRepository {
+    fn insert(&mut self, folder: &CustomProjectFolder) -> Result<i64>;
+    fn list(&self) -> Result<Vec<CustomProjectFolder>>;
+    fn get(&self, id: i64) -> Result<Option<CustomProjectFolder>>;
+    fn update_last_scan(&mut self, id: i64, at: i64) -> Result<()>;
+    fn delete(&mut self, id: i64) -> Result<()>;
+}
+
+/// Acceso a la persistencia de proyectos personalizados, sus tareas/databanks,
+/// versiones e historial.
+pub trait CustomProjectRepository {
+    fn by_path(&self, file_path: &str) -> Result<Option<CustomProject>>;
+    fn insert(&mut self, project: &CustomProject) -> Result<i64>;
+    fn get(&self, id: i64) -> Result<Option<CustomProject>>;
+    fn list(&self) -> Result<Vec<CustomProject>>;
+    fn list_by_folder(&self, folder_id: i64) -> Result<Vec<CustomProject>>;
+    fn remove(&mut self, id: i64) -> Result<()>;
+    fn remove_by_path_prefix(&mut self, prefix: &str) -> Result<()>;
+    fn set_notes(&mut self, id: i64, notes: &str) -> Result<()>;
+    fn mark_seen_by_path(&mut self, file_path: &str) -> Result<()>;
+    fn update_metadata(&mut self, project: &CustomProject) -> Result<()>;
+
+    fn replace_tasks(&mut self, project_id: i64, tasks: &[ParsedTask]) -> Result<()>;
+    fn list_tasks(&self, project_id: i64) -> Result<Vec<ProjectTask>>;
+    fn replace_databanks(&mut self, project_id: i64, databanks: &[ParsedDatabank]) -> Result<()>;
+    fn list_databanks(&self, project_id: i64) -> Result<Vec<ProjectDatabank>>;
+
+    fn latest_version(&self, project_id: i64) -> Result<Option<ProjectVersion>>;
+    fn add_version(
+        &mut self,
+        project_id: i64,
+        data: &[u8],
+        hash: &str,
+        size_bytes: i64,
+        source: VersionSource,
+    ) -> Result<ProjectVersion>;
+    fn list_versions(&self, project_id: i64) -> Result<Vec<ProjectVersion>>;
+    fn version_data(&self, version_id: i64) -> Result<Option<Vec<u8>>>;
+
+    fn add_history(&mut self, project_id: i64, action: &str, detail: Option<&str>) -> Result<()>;
+    fn list_history(&self, project_id: i64) -> Result<Vec<CustomProjectHistoryEntry>>;
+}
+
+/// Proyecto con el nombre de su carpeta fuente (DTO para la UI).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ProjectListItem {
+    pub project: CustomProject,
+    pub folder_name: String,
+}
+
+/// Detalle de una tarea: configuración clave extraída de su XML, bajo demanda.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct TaskDetail {
+    /// Nombre del archivo XML de la tarea dentro del ZIP.
+    pub task_xml_file: String,
+    pub task_type: String,
+    /// Pares etiqueta -> valor con la configuración relevante de la tarea.
+    pub key_values: Vec<(String, String)>,
+    /// Notas del Builder (HTML) si la tarea las lleva.
+    pub notes_html: Option<String>,
+}
+
+/// Detalle de un proyecto para la ficha de la UI.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CustomProjectDetail {
+    pub project: CustomProject,
+    pub folder_name: String,
+    pub tasks: Vec<ProjectTask>,
+    pub databanks: Vec<ProjectDatabank>,
+    pub versions: Vec<ProjectVersion>,
+    /// Configuración clave de cada tarea (cargada desde el `.cfx` en disco).
+    pub task_details: Vec<TaskDetail>,
+}
+
+/// Parser de metadatos de un proyecto `.cfx` (ZIP binario).
+pub trait CfxParser {
+    fn parse(&self, bytes: &[u8]) -> Option<ProjectMetadata>;
+    /// Extrae la configuración clave del XML de una tarea individual.
+    fn parse_task_detail(&self, xml_text: &str) -> TaskDetail;
+    /// Lee el contenido de los XML del ZIP (config.xml + tareas) por nombre.
+    fn read_task_xmls(&self, bytes: &[u8]) -> Option<std::collections::HashMap<String, String>>;
+    /// Reescribe el atributo `name` del primer `<Project ...>` del ZIP.
+    fn rewrite_project_name(&self, bytes: &[u8], new_name: &str) -> Option<Vec<u8>>;
+}
+

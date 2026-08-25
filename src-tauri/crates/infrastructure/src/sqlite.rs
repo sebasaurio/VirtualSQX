@@ -7,12 +7,16 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionCount, CollectionRepository, DuplicateGroup, FolderCount, LibraryFacets,
-    LibraryStats, SourceFolderRepository, StatusCount, StrategyHistoryEntry,
-    StrategyHistoryRepository, StrategyListItem, StrategyRepository, TagRepository,
-    VirtualFolderRepository,
+    CollectionCount, CollectionRepository, CustomProjectFolderRepository,
+    CustomProjectRepository, DuplicateGroup, FolderCount, LibraryFacets, LibraryStats,
+    SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
+    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
+use sqx_domain::custom_project::{
+    CustomProject, CustomProjectFolder, CustomProjectHistoryEntry, ParsedDatabank, ParsedTask,
+    ProjectDatabank, ProjectTask, ProjectTaskType, ProjectVersion, VersionSource,
+};
 use sqx_domain::source_folder::SourceFolder;
 use sqx_domain::strategy::{Direction, FileHash, Strategy, StrategyStatus};
 use sqx_domain::tags::Tag;
@@ -30,6 +34,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "005_strategy_detail",
         include_str!("../migrations/005_strategy_detail.sql"),
+    ),
+    (
+        "006_custom_projects",
+        include_str!("../migrations/006_custom_projects.sql"),
     ),
 ];
 
@@ -1083,6 +1091,433 @@ impl StrategyHistoryRepository for SqliteStrategyHistoryRepository<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Proyectos personalizados (.cfx)
+// ---------------------------------------------------------------------------
+
+pub struct SqliteCustomProjectFolderRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteCustomProjectFolderRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+fn row_to_custom_project_folder(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<CustomProjectFolder> {
+    Ok(CustomProjectFolder {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        name: row.get(2)?,
+        recursive: row.get::<_, i64>(3)? != 0,
+        enabled: row.get::<_, i64>(4)? != 0,
+        last_scan_at: row.get(5)?,
+    })
+}
+
+impl CustomProjectFolderRepository for SqliteCustomProjectFolderRepository<'_> {
+    fn insert(&mut self, folder: &CustomProjectFolder) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO custom_project_folders (path, name, recursive, enabled, last_scan_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                folder.path,
+                folder.name,
+                folder.recursive as i64,
+                folder.enabled as i64,
+                folder.last_scan_at
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn list(&self) -> Result<Vec<CustomProjectFolder>> {
+        let mut stmt =
+            self.conn
+                .prepare("SELECT id, path, name, recursive, enabled, last_scan_at \
+                          FROM custom_project_folders ORDER BY id")?;
+        let rows = stmt.query_map([], row_to_custom_project_folder)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn get(&self, id: i64) -> Result<Option<CustomProjectFolder>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path, name, recursive, enabled, last_scan_at \
+             FROM custom_project_folders WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map([id], row_to_custom_project_folder)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn update_last_scan(&mut self, id: i64, at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE custom_project_folders SET last_scan_at = ?1 WHERE id = ?2",
+            rusqlite::params![at, id],
+        )?;
+        Ok(())
+    }
+
+    fn delete(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM custom_project_folders WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+}
+
+pub struct SqliteCustomProjectRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteCustomProjectRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+fn row_to_custom_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomProject> {
+    Ok(CustomProject {
+        id: row.get(0)?,
+        folder_id: row.get(1)?,
+        file_path: row.get(2)?,
+        file_name: row.get(3)?,
+        display_name: row.get(4)?,
+        sqx_version: row.get(5)?,
+        task_count: row.get(6)?,
+        active_task_count: row.get(7)?,
+        file_hash: row.get::<_, Option<String>>(8)?.map(FileHash::new),
+        file_size: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+        last_seen_at: row.get(12)?,
+        notes: row.get(13)?,
+    })
+}
+
+fn row_to_project_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectTask> {
+    Ok(ProjectTask {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        position: row.get(2)?,
+        task_type: ProjectTaskType::from_str(&row.get::<_, String>(3)?),
+        name: row.get(4)?,
+        title: row.get(5)?,
+        active: row.get::<_, i64>(6)? != 0,
+        sample_name: row.get(7)?,
+        task_xml_file: row.get(8)?,
+    })
+}
+
+fn row_to_project_databank(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectDatabank> {
+    Ok(ProjectDatabank {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        position: row.get(2)?,
+        name: row.get(3)?,
+        view: row.get(4)?,
+        sync_type: row.get(5)?,
+    })
+}
+
+fn row_to_project_version(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectVersion> {
+    Ok(ProjectVersion {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        version_no: row.get(2)?,
+        file_hash: FileHash::new(row.get::<_, String>(3)?),
+        size_bytes: row.get(4)?,
+        source: VersionSource::from_str(&row.get::<_, String>(5)?),
+        created_at: row.get(6)?,
+    })
+}
+
+fn row_to_project_history(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomProjectHistoryEntry> {
+    Ok(CustomProjectHistoryEntry {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        action: row.get(2)?,
+        detail: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
+    fn by_path(&self, file_path: &str) -> Result<Option<CustomProject>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
+             task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
+             last_seen_at, notes FROM custom_projects WHERE file_path = ?1",
+        )?;
+        let mut rows = stmt.query_map([file_path], row_to_custom_project)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn insert(&mut self, project: &CustomProject) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO custom_projects (folder_id, file_path, file_name, display_name, \
+             sqx_version, task_count, active_task_count, file_hash, file_size, created_at, \
+             updated_at, last_seen_at, notes) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            rusqlite::params![
+                project.folder_id,
+                project.file_path,
+                project.file_name,
+                project.display_name,
+                project.sqx_version,
+                project.task_count,
+                project.active_task_count,
+                project.file_hash.as_ref().map(|h| h.as_str()),
+                project.file_size,
+                project.created_at,
+                project.updated_at,
+                project.last_seen_at,
+                project.notes
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn get(&self, id: i64) -> Result<Option<CustomProject>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
+             task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
+             last_seen_at, notes FROM custom_projects WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map([id], row_to_custom_project)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn list(&self) -> Result<Vec<CustomProject>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
+             task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
+             last_seen_at, notes FROM custom_projects ORDER BY display_name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], row_to_custom_project)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn list_by_folder(&self, folder_id: i64) -> Result<Vec<CustomProject>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
+             task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
+             last_seen_at, notes FROM custom_projects WHERE folder_id = ?1 \
+             ORDER BY display_name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([folder_id], row_to_custom_project)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn remove(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM custom_projects WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+
+    fn remove_by_path_prefix(&mut self, prefix: &str) -> Result<()> {
+        let pattern = format!("{}%", prefix);
+        self.conn.execute(
+            "DELETE FROM custom_projects WHERE file_path LIKE ?1",
+            rusqlite::params![pattern],
+        )?;
+        Ok(())
+    }
+
+    fn set_notes(&mut self, id: i64, notes: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE custom_projects SET notes = ?1 WHERE id = ?2",
+            rusqlite::params![notes, id],
+        )?;
+        Ok(())
+    }
+
+    fn mark_seen_by_path(&mut self, file_path: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE custom_projects SET last_seen_at = ?1 WHERE file_path = ?2",
+            rusqlite::params![sqx_application::use_cases::now_unix(), file_path],
+        )?;
+        Ok(())
+    }
+
+    fn update_metadata(&mut self, project: &CustomProject) -> Result<()> {
+        self.conn.execute(
+            "UPDATE custom_projects SET display_name = ?1, sqx_version = ?2, \
+             task_count = ?3, active_task_count = ?4, file_hash = ?5, file_size = ?6, \
+             updated_at = ?7, last_seen_at = ?8 WHERE id = ?9",
+            rusqlite::params![
+                project.display_name,
+                project.sqx_version,
+                project.task_count,
+                project.active_task_count,
+                project.file_hash.as_ref().map(|h| h.as_str()),
+                project.file_size,
+                project.updated_at,
+                project.last_seen_at,
+                project.id
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn replace_tasks(&mut self, project_id: i64, tasks: &[ParsedTask]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM custom_project_tasks WHERE project_id = ?1",
+            rusqlite::params![project_id],
+        )?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO custom_project_tasks (project_id, position, task_type, name, title, \
+                 active, sample_name, task_xml_file) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for t in tasks {
+                stmt.execute(rusqlite::params![
+                    project_id,
+                    t.position,
+                    t.task_type.as_str(),
+                    t.name,
+                    t.title,
+                    t.active as i64,
+                    t.sample_name,
+                    t.task_xml_file
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn list_tasks(&self, project_id: i64) -> Result<Vec<ProjectTask>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, position, task_type, name, title, active, sample_name, \
+             task_xml_file FROM custom_project_tasks WHERE project_id = ?1 ORDER BY position",
+        )?;
+        let rows = stmt.query_map([project_id], row_to_project_task)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn replace_databanks(&mut self, project_id: i64, databanks: &[ParsedDatabank]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM custom_project_databanks WHERE project_id = ?1",
+            rusqlite::params![project_id],
+        )?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO custom_project_databanks (project_id, position, name, view, sync_type) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for d in databanks {
+                stmt.execute(rusqlite::params![
+                    project_id,
+                    d.position,
+                    d.name,
+                    d.view,
+                    d.sync_type
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn list_databanks(&self, project_id: i64) -> Result<Vec<ProjectDatabank>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, position, name, view, sync_type FROM custom_project_databanks \
+             WHERE project_id = ?1 ORDER BY position",
+        )?;
+        let rows = stmt.query_map([project_id], row_to_project_databank)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn latest_version(&self, project_id: i64) -> Result<Option<ProjectVersion>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, version_no, file_hash, size_bytes, source, created_at \
+             FROM custom_project_versions WHERE project_id = ?1 \
+             ORDER BY version_no DESC, id DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map([project_id], row_to_project_version)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn add_version(
+        &mut self,
+        project_id: i64,
+        data: &[u8],
+        hash: &str,
+        size_bytes: i64,
+        source: VersionSource,
+    ) -> Result<ProjectVersion> {
+        let now = sqx_application::use_cases::now_unix();
+        let next_no = match self.latest_version(project_id)? {
+            Some(v) => v.version_no + 1,
+            None => 1,
+        };
+        self.conn.execute(
+            "INSERT INTO custom_project_versions (project_id, version_no, file_hash, size_bytes, \
+             source, created_at, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![project_id, next_no, hash, size_bytes, source.as_str(), now, data],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        Ok(ProjectVersion {
+            id,
+            project_id,
+            version_no: next_no,
+            file_hash: FileHash::new(hash),
+            size_bytes,
+            source,
+            created_at: now,
+        })
+    }
+
+    fn list_versions(&self, project_id: i64) -> Result<Vec<ProjectVersion>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, version_no, file_hash, size_bytes, source, created_at \
+             FROM custom_project_versions WHERE project_id = ?1 \
+             ORDER BY version_no DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([project_id], row_to_project_version)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn version_data(&self, version_id: i64) -> Result<Option<Vec<u8>>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT data FROM custom_project_versions WHERE id = ?1")?;
+        let mut rows = stmt.query_map([version_id], |row| row.get::<_, Vec<u8>>(0))?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn add_history(&mut self, project_id: i64, action: &str, detail: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO custom_project_history (project_id, action, detail, created_at) \
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                project_id,
+                action,
+                detail,
+                sqx_application::use_cases::now_unix()
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn list_history(&self, project_id: i64) -> Result<Vec<CustomProjectHistoryEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, action, detail, created_at FROM custom_project_history \
+             WHERE project_id = ?1 ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([project_id], row_to_project_history)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1640,6 +2075,115 @@ mod tests {
             let mut repo = SqliteTagRepository::new(store.conn());
             let again = create_tag(&mut repo, "martingale").unwrap();
             assert_eq!(again.id, tag.id);
+        }
+    }
+
+    #[test]
+    fn custom_project_repo_roundtrip() {
+        use sqx_application::ports::{CustomProjectFolderRepository, CustomProjectRepository};
+        use sqx_domain::custom_project::{
+            CustomProject, CustomProjectFolder, ParsedDatabank, ParsedTask, ProjectTaskType,
+            VersionSource,
+        };
+
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let folder = {
+            let mut repo = SqliteCustomProjectFolderRepository::new(store.conn());
+            repo.insert(&CustomProjectFolder {
+                id: 0,
+                path: "C:\\Projects".to_string(),
+                name: "Projects".to_string(),
+                recursive: true,
+                enabled: true,
+                last_scan_at: None,
+            })
+            .unwrap()
+        };
+
+        let project = {
+            let mut repo = SqliteCustomProjectRepository::new(store.conn());
+            repo.insert(&CustomProject {
+                id: 0,
+                folder_id: folder,
+                file_path: "C:\\Projects\\Mine.cfx".to_string(),
+                file_name: "Mine.cfx".to_string(),
+                display_name: "Mine".to_string(),
+                sqx_version: Some("144.1".to_string()),
+                task_count: 1,
+                active_task_count: 1,
+                file_hash: None,
+                file_size: Some(100),
+                created_at: 1,
+                updated_at: 1,
+                last_seen_at: 1,
+                notes: String::new(),
+            })
+            .unwrap()
+        };
+
+        {
+            let mut repo = SqliteCustomProjectRepository::new(store.conn());
+            repo.replace_tasks(
+                project,
+                &[ParsedTask {
+                    position: 0,
+                    task_type: ProjectTaskType::Build,
+                    name: "Build".to_string(),
+                    title: Some("All".to_string()),
+                    active: true,
+                    sample_name: None,
+                    task_xml_file: "Build-Task3.xml".to_string(),
+                }],
+            )
+            .unwrap();
+            repo.replace_databanks(
+                project,
+                &[ParsedDatabank {
+                    position: 0,
+                    name: "Results".to_string(),
+                    view: Some("Default".to_string()),
+                    sync_type: None,
+                }],
+            )
+            .unwrap();
+        }
+
+        // Versiones con blob.
+        {
+            let mut repo = SqliteCustomProjectRepository::new(store.conn());
+            let v1 = repo
+                .add_version(project, b"AAAA", "hash-a", 4, VersionSource::Import)
+                .unwrap();
+            let v2 = repo
+                .add_version(project, b"BBBBBB", "hash-b", 6, VersionSource::Scan)
+                .unwrap();
+            assert_eq!(v1.version_no, 1);
+            assert_eq!(v2.version_no, 2);
+            assert_eq!(repo.latest_version(project).unwrap().unwrap().version_no, 2);
+            let data = repo.version_data(v2.id).unwrap().unwrap();
+            assert_eq!(data, b"BBBBBB");
+        }
+
+        {
+            let repo = SqliteCustomProjectRepository::new(store.conn());
+            assert_eq!(repo.list_tasks(project).unwrap().len(), 1);
+            assert_eq!(repo.list_tasks(project).unwrap()[0].task_type, ProjectTaskType::Build);
+            assert_eq!(repo.list_databanks(project).unwrap().len(), 1);
+            assert_eq!(repo.list_versions(project).unwrap().len(), 2);
+        }
+        {
+            let mut repo = SqliteCustomProjectRepository::new(store.conn());
+            repo.add_history(project, "import", None).unwrap();
+            assert_eq!(repo.list_history(project).unwrap().len(), 1);
+        }
+
+        // Borrado en cascada: al quitar la carpeta se borran los proyectos.
+        {
+            let mut folder_repo = SqliteCustomProjectFolderRepository::new(store.conn());
+            folder_repo.delete(folder).unwrap();
+            let repo = SqliteCustomProjectRepository::new(store.conn());
+            assert!(repo.get(project).unwrap().is_none());
         }
     }
 }
