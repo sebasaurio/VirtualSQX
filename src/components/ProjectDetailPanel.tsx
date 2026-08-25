@@ -8,6 +8,7 @@ import {
   History,
   Play,
   RotateCcw,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -30,6 +31,9 @@ interface ProjectDetailPanelProps {
   onRevealFile: (filePath: string) => void;
   onNotesChange: (projectId: number, notes: string) => void;
   onRemove: (projectId: number) => void;
+  onToggleFavorite: (projectId: number, favorite: boolean) => void;
+  onAddTag: (projectId: number, name: string) => void;
+  onRemoveTag: (projectId: number, name: string) => void;
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -409,6 +413,9 @@ export function ProjectDetailPanel({
   onRevealFile,
   onNotesChange,
   onRemove,
+  onToggleFavorite,
+  onAddTag,
+  onRemoveTag,
 }: ProjectDetailPanelProps) {
   const [tab, setTab] = useState<"resumen" | "pipeline" | "historial" | "notas">("pipeline");
   const [notes, setNotes] = useState<string>("");
@@ -487,13 +494,24 @@ export function ProjectDetailPanel({
             </span>
           </div>
         </div>
-        <button
-          className="rounded p-1 text-muted transition hover:text-foreground"
-          onClick={onClose}
-          title="Cerrar"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center">
+          <button
+            className={`rounded p-1 transition ${
+              project.is_favorite ? "text-yellow-400" : "text-muted hover:text-yellow-400"
+            }`}
+            title={project.is_favorite ? "Quitar de favoritos" : "Marcar como favorito"}
+            onClick={() => onToggleFavorite(project.id, !project.is_favorite)}
+          >
+            <Star className={`h-4 w-4 ${project.is_favorite ? "fill-current" : ""}`} />
+          </button>
+          <button
+            className="rounded p-1 text-muted transition hover:text-foreground"
+            onClick={onClose}
+            title="Cerrar"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </header>
 
       <div className="flex items-center gap-1 border-b border-border p-2">
@@ -583,6 +601,39 @@ export function ProjectDetailPanel({
 
         {tab === "resumen" && (
           <div className="space-y-3">
+            <div>
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
+                Tags
+              </h3>
+              {detail && detail.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {detail.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted"
+                    >
+                      #{tag}
+                      <button
+                        className="text-muted/60 hover:text-red-400"
+                        title={`Quitar tag ${tag}`}
+                        onClick={() => onRemoveTag(project.id, tag)}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <button
+                onClick={() => {
+                  const name = window.prompt("Nombre del tag");
+                  if (name && name.trim()) onAddTag(project.id, name.trim());
+                }}
+                className="mt-1 rounded-md border border-border px-2 py-1 text-xs text-muted transition hover:border-accent hover:text-accent"
+              >
+                + Añadir tag
+              </button>
+            </div>
             {detail && detail.databanks.length > 0 && (
               <div>
                 <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">

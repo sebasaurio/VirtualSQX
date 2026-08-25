@@ -781,6 +781,7 @@ pub fn scan_custom_projects_folder<
                     updated_at: now,
                     last_seen_at: now,
                     notes: String::new(),
+                    is_favorite: false,
                 };
                 apply_project_metadata(repo, &mut project, &metadata, now)?;
                 let id = repo.insert(&project)?;
@@ -841,22 +842,63 @@ pub fn remove_projects_by_path_prefix<R: CustomProjectRepository>(
     Ok(removed)
 }
 
-/// Lista los proyectos con el nombre de su carpeta fuente (para la UI).
+/// Lista los proyectos con el nombre de su carpeta fuente y tags (para la UI).
 pub fn list_custom_project_items<R: CustomProjectRepository>(
     repo: &R,
     folder_names: &std::collections::HashMap<i64, String>,
 ) -> Result<Vec<ProjectListItem>> {
     let projects = repo.list()?;
-    Ok(projects
-        .into_iter()
-        .map(|project| {
-            let folder_name = folder_names
-                .get(&project.folder_id)
-                .cloned()
-                .unwrap_or_else(|| project.folder_id.to_string());
-            ProjectListItem { project, folder_name }
-        })
-        .collect())
+    let tag_names = repo.tag_names_for_projects()?;
+    let mut items = Vec::with_capacity(projects.len());
+    for project in projects {
+        let folder_name = folder_names
+            .get(&project.folder_id)
+            .cloned()
+            .unwrap_or_else(|| project.folder_id.to_string());
+        let tags = tag_names.get(&project.id).cloned().unwrap_or_default();
+        items.push(ProjectListItem {
+            project,
+            folder_name,
+            tags,
+        });
+    }
+    Ok(items)
+}
+
+/// Marca (o desmarca) un proyecto como favorito.
+pub fn set_custom_project_favorite<R: CustomProjectRepository>(
+    repo: &mut R,
+    project_id: i64,
+    favorite: bool,
+) -> Result<()> {
+    if repo.get(project_id)?.is_none() {
+        return Err(Error::Message(format!("project {project_id} not found")));
+    }
+    repo.set_favorite(project_id, favorite)
+}
+
+/// Añade un tag a un proyecto, creándolo si no existe (idempotente).
+pub fn add_custom_project_tag<T: TagRepository>(
+    repo: &mut T,
+    project_id: i64,
+    tag_name: &str,
+) -> Result<Tag> {
+    let tag = create_tag(repo, tag_name)?;
+    repo.add_to_custom_project(tag.id, project_id)?;
+    Ok(tag)
+}
+
+/// Quita un tag de un proyecto (no borra el tag).
+pub fn remove_custom_project_tag<T: TagRepository>(
+    repo: &mut T,
+    project_id: i64,
+    tag_name: &str,
+) -> Result<()> {
+    let name = tag_name.trim();
+    if let Some(tag) = repo.find_by_name(name)? {
+        repo.remove_from_custom_project(tag.id, project_id)?;
+    }
+    Ok(())
 }
 
 /// Detalle de un proyecto para la ficha de la UI. Lee el `.cfx` del disco
@@ -896,6 +938,11 @@ pub fn get_custom_project_detail<
     Ok(Some(CustomProjectDetail {
         project,
         folder_name: folder_name.to_string(),
+        tags: repo
+            .tag_names_for_projects()?
+            .get(&project_id)
+            .cloned()
+            .unwrap_or_default(),
         tasks,
         databanks,
         versions,
@@ -1024,6 +1071,7 @@ pub fn duplicate_custom_project<R: CustomProjectRepository, FS: FileSystemPort, 
         updated_at: now,
         last_seen_at: now,
         notes: String::new(),
+        is_favorite: false,
     };
     apply_project_metadata(repo, &mut dup, &metadata, now)?;
     let id = repo.insert(&dup)?;
@@ -1505,6 +1553,15 @@ mod tests {
                         .collect()
                 })
                 .unwrap_or_default())
+        }
+        fn add_to_custom_project(&mut self, _tag_id: i64, _project_id: i64) -> Result<()> {
+            Ok(())
+        }
+        fn remove_from_custom_project(&mut self, _tag_id: i64, _project_id: i64) -> Result<()> {
+            Ok(())
+        }
+        fn for_custom_project(&self, _project_id: i64) -> Result<Vec<Tag>> {
+            Ok(Vec::new())
         }
     }
 
@@ -2349,6 +2406,15 @@ mod tests {
         }
         fn list_history(&self, project_id: i64) -> Result<Vec<CustomProjectHistoryEntry>> {
             Ok(self.history.get(&project_id).cloned().unwrap_or_default())
+        }
+        fn set_favorite(&mut self, id: i64, favorite: bool) -> Result<()> {
+            if let Some(p) = self.projects.iter_mut().find(|p| p.id == id) {
+                p.is_favorite = favorite;
+            }
+            Ok(())
+        }
+        fn tag_names_for_projects(&self) -> Result<HashMap<i64, Vec<String>>> {
+            Ok(HashMap::new())
         }
     }
 

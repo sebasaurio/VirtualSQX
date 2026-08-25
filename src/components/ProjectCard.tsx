@@ -1,5 +1,5 @@
-import { Boxes, Copy, FileUp, FolderOpen, Play, Trash2 } from "lucide-react";
-import { PROJECT_TASK_TYPE_LABEL, type ProjectListItem } from "../types";
+import { Boxes, Copy, FileUp, FolderOpen, Play, Plus, Star, Trash2, X } from "lucide-react";
+import type { ProjectListItem } from "../types";
 
 interface ProjectCardProps {
   item: ProjectListItem;
@@ -8,6 +8,9 @@ interface ProjectCardProps {
   onOpenFile: (filePath: string) => void;
   onRevealFile: (filePath: string) => void;
   onRemove: (id: number) => void;
+  onToggleFavorite: (id: number, favorite: boolean) => void;
+  onAddTag: (id: number, name: string) => void;
+  onRemoveTag: (id: number, name: string) => void;
 }
 
 function formatSize(bytes: number | null): string {
@@ -24,8 +27,17 @@ export function ProjectCard({
   onOpenFile,
   onRevealFile,
   onRemove,
+  onToggleFavorite,
+  onAddTag,
+  onRemoveTag,
 }: ProjectCardProps) {
-  const { project } = item;
+  const { project, tags } = item;
+
+  const addTag = () => {
+    const name = window.prompt("Nombre del tag");
+    if (name && name.trim()) onAddTag(project.id, name.trim());
+  };
+
   return (
     <div
       onClick={() => onOpen(project.id)}
@@ -39,6 +51,18 @@ export function ProjectCard({
             {project.file_name}
           </div>
         </div>
+        <button
+          className={`shrink-0 rounded p-1 transition ${
+            project.is_favorite ? "text-yellow-400" : "text-muted/40 hover:text-yellow-400"
+          }`}
+          title={project.is_favorite ? "Quitar de favoritos" : "Marcar como favorito"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(project.id, !project.is_favorite);
+          }}
+        >
+          <Star className={`h-4 w-4 ${project.is_favorite ? "fill-current" : ""}`} />
+        </button>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
         {project.sqx_version && <span>SQX {project.sqx_version}</span>}
@@ -50,6 +74,28 @@ export function ProjectCard({
       <div className="truncate text-xs text-muted/70" title={item.folder_name}>
         {item.folder_name}
       </div>
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {tags.map((tag) => (
+            <span
+              key={tag}
+              className="group/tag inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted"
+            >
+              #{tag}
+              <button
+                className="hidden text-muted/60 hover:text-red-400 group-hover/tag:inline"
+                title={`Quitar tag ${tag}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveTag(project.id, tag);
+                }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
         <button
           className="rounded p-1 text-muted transition hover:text-accent"
@@ -92,6 +138,16 @@ export function ProjectCard({
           <FileUp className="h-3.5 w-3.5" />
         </button>
         <button
+          className="rounded p-1 text-muted transition hover:text-accent"
+          title="Añadir tag"
+          onClick={(e) => {
+            e.stopPropagation();
+            addTag();
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+        <button
           className="ml-auto rounded p-1 text-muted transition hover:text-red-400"
           title="Quitar de la biblioteca (no borra el archivo)"
           onClick={(e) => {
@@ -105,13 +161,5 @@ export function ProjectCard({
         </button>
       </div>
     </div>
-  );
-}
-
-export function ProjectTaskBadges({ taskType }: { taskType: string }) {
-  return (
-    <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
-      {PROJECT_TASK_TYPE_LABEL[taskType as keyof typeof PROJECT_TASK_TYPE_LABEL] ?? taskType}
-    </span>
   );
 }

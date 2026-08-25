@@ -168,6 +168,9 @@ pub trait TagRepository {
     fn add_to_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()>;
     fn remove_from_strategy(&mut self, tag_id: i64, strategy_id: i64) -> Result<()>;
     fn for_strategy(&self, strategy_id: i64) -> Result<Vec<Tag>>;
+    fn add_to_custom_project(&mut self, tag_id: i64, project_id: i64) -> Result<()>;
+    fn remove_from_custom_project(&mut self, tag_id: i64, project_id: i64) -> Result<()>;
+    fn for_custom_project(&self, project_id: i64) -> Result<Vec<Tag>>;
 }
 
 /// Acceso a la persistencia de carpetas fuente.
@@ -263,13 +266,18 @@ pub trait CustomProjectRepository {
 
     fn add_history(&mut self, project_id: i64, action: &str, detail: Option<&str>) -> Result<()>;
     fn list_history(&self, project_id: i64) -> Result<Vec<CustomProjectHistoryEntry>>;
+
+    fn set_favorite(&mut self, id: i64, favorite: bool) -> Result<()>;
+    /// Nombres de tags por proyecto (para el listado, vía JOIN).
+    fn tag_names_for_projects(&self) -> Result<std::collections::HashMap<i64, Vec<String>>>;
 }
 
-/// Proyecto con el nombre de su carpeta fuente (DTO para la UI).
+/// Proyecto con el nombre de su carpeta fuente y tags (DTO para la UI).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ProjectListItem {
     pub project: CustomProject,
     pub folder_name: String,
+    pub tags: Vec<String>,
 }
 
 /// Detalle de una tarea: configuración clave extraída de su XML, bajo demanda.
@@ -289,6 +297,7 @@ pub struct TaskDetail {
 pub struct CustomProjectDetail {
     pub project: CustomProject,
     pub folder_name: String,
+    pub tags: Vec<String>,
     pub tasks: Vec<ProjectTask>,
     pub databanks: Vec<ProjectDatabank>,
     pub versions: Vec<ProjectVersion>,

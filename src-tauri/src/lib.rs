@@ -591,6 +591,50 @@ fn set_custom_project_notes(state: State<'_, AppState>, project_id: i64, notes: 
     Ok(())
 }
 
+/// Marca (o desmarca) un proyecto como favorito.
+#[tauri::command]
+fn set_custom_project_favorite(
+    state: State<'_, AppState>,
+    project_id: i64,
+    favorite: bool,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteCustomProjectRepository::new(store.conn());
+    use_cases::set_custom_project_favorite(&mut repo, project_id, favorite)
+}
+
+/// Añade un tag a un proyecto (lo crea si no existe).
+#[tauri::command]
+fn add_custom_project_tag(
+    state: State<'_, AppState>,
+    project_id: i64,
+    name: String,
+) -> Result<sqx_domain::tags::Tag> {
+    let mut store = state.store.lock().unwrap();
+    let tag = {
+        let mut tag_repo = SqliteTagRepository::new(store.conn());
+        use_cases::add_custom_project_tag(&mut tag_repo, project_id, &name)?
+    };
+    record_project_history(&mut store, project_id, "tag_add", Some(&name));
+    Ok(tag)
+}
+
+/// Quita un tag de un proyecto (no borra el tag).
+#[tauri::command]
+fn remove_custom_project_tag(
+    state: State<'_, AppState>,
+    project_id: i64,
+    name: String,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    {
+        let mut tag_repo = SqliteTagRepository::new(store.conn());
+        use_cases::remove_custom_project_tag(&mut tag_repo, project_id, &name)?;
+    }
+    record_project_history(&mut store, project_id, "tag_remove", Some(&name));
+    Ok(())
+}
+
 /// Elimina el registro de un proyecto (no toca el archivo físico).
 #[tauri::command]
 fn remove_custom_project(state: State<'_, AppState>, project_id: i64) -> Result<()> {
@@ -1392,6 +1436,9 @@ pub fn run() {
             list_custom_projects,
             get_custom_project_detail,
             set_custom_project_notes,
+            set_custom_project_favorite,
+            add_custom_project_tag,
+            remove_custom_project_tag,
             remove_custom_project,
             list_custom_project_versions,
             restore_custom_project_version,

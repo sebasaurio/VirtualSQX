@@ -176,6 +176,7 @@ export interface CustomProject {
   updated_at: number;
   last_seen_at: number;
   notes: string;
+  is_favorite: boolean;
 }
 
 export interface ProjectTaskInfo {
@@ -227,6 +228,7 @@ export interface TaskDetail {
 export interface CustomProjectDetail {
   project: CustomProject;
   folder_name: string;
+  tags: string[];
   tasks: ProjectTaskInfo[];
   databanks: ProjectDatabank[];
   versions: ProjectVersion[];
@@ -236,6 +238,7 @@ export interface CustomProjectDetail {
 export interface ProjectListItem {
   project: CustomProject;
   folder_name: string;
+  tags: string[];
 }
 
 export const PROJECT_TASK_TYPE_LABEL: Record<ProjectTaskType, string> = {

@@ -117,6 +117,8 @@ pub struct CustomProject {
     pub updated_at: i64,
     pub last_seen_at: i64,
     pub notes: String,
+    /// Marcado como favorito por el usuario.
+    pub is_favorite: bool,
 }
 
 /// Origen de una versión del historial.

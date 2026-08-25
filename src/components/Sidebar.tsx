@@ -15,6 +15,7 @@ import {
   Folder as FolderIcon,
   FolderOpen,
   Inbox,
+  Layers,
   Pencil,
   Plus,
   RefreshCw,
@@ -446,6 +447,8 @@ interface SidebarProps {
   projectsView: boolean;
   onSelectProjects: () => void;
   projectFolders: CustomProjectFolder[];
+  projectsCount: number;
+  favoriteProjectsCount: number;
   onAddProjectFolder: () => Promise<unknown>;
   onScanProjectFolder: (id: number) => void;
   onScanAllProjectFolders: () => void;
@@ -501,6 +504,8 @@ export function Sidebar({
   projectsView,
   onSelectProjects,
   projectFolders,
+  projectsCount,
+  favoriteProjectsCount,
   onAddProjectFolder,
   onScanProjectFolder,
   onScanAllProjectFolders,
@@ -606,6 +611,14 @@ export function Sidebar({
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-surface">
       <nav className="flex-1 overflow-y-auto p-3">
+        {/* Sección: Estrategias */}
+        <div className="mb-2 flex items-center gap-2 px-1">
+          <Layers className="h-4 w-4 text-accent" />
+          <span className="text-xs font-bold uppercase tracking-wider text-foreground/80">
+            Estrategias
+          </span>
+        </div>
+
         {/* Unorganized: siempre visible, target de drop */}
         <div
           ref={unorganizedDroppable.setNodeRef}
@@ -687,19 +700,6 @@ export function Sidebar({
               {duplicatesCount}
             </span>
           )}
-        </div>
-
-        {/* Proyectos: proyectos personalizados (.cfx) del Builder */}
-        <div
-          onClick={onSelectProjects}
-          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
-            projectsView
-              ? "bg-surface-2 font-medium text-accent"
-              : "text-foreground/80 hover:bg-surface-2"
-          }`}
-        >
-          <Boxes className={`h-4 w-4 ${projectsView ? "text-accent" : "text-muted"}`} />
-          <span className="min-w-0 flex-1 truncate">Proyectos</span>
         </div>
 
         {creating && (
@@ -927,8 +927,30 @@ export function Sidebar({
           </ul>
         )}
 
+        {/* Sección: Proyectos */}
+        <div className="mt-5 border-t border-border pt-3">
+          <div className="mb-2 flex items-center gap-2 px-1">
+            <Boxes className="h-4 w-4 text-accent" />
+            <span className="text-xs font-bold uppercase tracking-wider text-foreground/80">
+              Proyectos
+            </span>
+          </div>
+
+          <div
+            onClick={onSelectProjects}
+            className={`mb-2 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition ${
+              projectsView
+                ? "bg-surface-2 text-accent"
+                : "text-foreground/80 hover:bg-surface-2"
+            }`}
+          >
+            <Boxes className={`h-4 w-4 ${projectsView ? "text-accent" : "text-muted"}`} />
+            <span className="min-w-0 flex-1 truncate">Todos los proyectos</span>
+          </div>
+        </div>
+
         {/* Carpetas de proyectos (.cfx) */}
-        <div className="mt-4 mb-1 flex items-center justify-between px-1">
+        <div className="mt-2 mb-1 flex items-center justify-between px-1">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">
             Carpetas de proyectos
           </span>
@@ -990,6 +1012,13 @@ export function Sidebar({
             </div>
           </div>
         )}
+        <div className="flex items-center justify-between text-xs text-muted">
+          <span className="font-medium text-foreground/80">{projectsCount} proyectos</span>
+          <span className="inline-flex items-center gap-1">
+            <Star className="h-3 w-3 text-yellow-400/80" />
+            {favoriteProjectsCount} favoritos
+          </span>
+        </div>
         <div className="flex flex-col gap-2">
           <button
             onClick={onExportBackup}

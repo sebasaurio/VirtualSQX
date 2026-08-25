@@ -511,6 +511,24 @@ export default function App() {
     },
   });
 
+  const favoriteProjectMutation = useMutation({
+    mutationFn: ({ id, favorite }: { id: number; favorite: boolean }) =>
+      api.setCustomProjectFavorite(id, favorite),
+    onSuccess: invalidateProjects,
+  });
+
+  const addProjectTagMutation = useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      api.addCustomProjectTag(id, name),
+    onSuccess: invalidateProjects,
+  });
+
+  const removeProjectTagMutation = useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      api.removeCustomProjectTag(id, name),
+    onSuccess: invalidateProjects,
+  });
+
   const unorganizedCount =
     statsQuery.data?.by_status.find((c) => c.status === "UNORGANIZED")?.count ?? 0;
 
@@ -699,6 +717,10 @@ export default function App() {
             projectsView={projectsView}
             onSelectProjects={() => setProjectsView(true)}
             projectFolders={projectFoldersQuery.data ?? []}
+            projectsCount={projectsQuery.data?.length ?? 0}
+            favoriteProjectsCount={
+              projectsQuery.data?.filter((p) => p.project.is_favorite).length ?? 0
+            }
             onAddProjectFolder={addProjectFolderMutation.mutateAsync}
             onScanProjectFolder={scanProjectFolderMutation.mutate}
             onScanAllProjectFolders={() => scanAllProjectFoldersMutation.mutate()}
@@ -972,6 +994,11 @@ export default function App() {
                 onOpenFile={(filePath) => api.openCustomProjectFile(filePath)}
                 onRevealFile={(filePath) => api.revealCustomProjectFile(filePath)}
                 onRemove={(projectId) => removeProjectMutation.mutate(projectId)}
+                onToggleFavorite={(id, favorite) =>
+                  favoriteProjectMutation.mutate({ id, favorite })
+                }
+                onAddTag={(id, name) => addProjectTagMutation.mutate({ id, name })}
+                onRemoveTag={(id, name) => removeProjectTagMutation.mutate({ id, name })}
               />
             ) : orphans ? (
               <OrphansView
@@ -1066,6 +1093,13 @@ export default function App() {
               onRevealFile={(filePath) => api.revealCustomProjectFile(filePath)}
               onNotesChange={(projectId, notes) => projectNotesMutation.mutate({ projectId, notes })}
               onRemove={(projectId) => removeProjectMutation.mutate(projectId)}
+              onToggleFavorite={(projectId, favorite) =>
+                favoriteProjectMutation.mutate({ id: projectId, favorite })
+              }
+              onAddTag={(projectId, name) => addProjectTagMutation.mutate({ id: projectId, name })}
+              onRemoveTag={(projectId, name) =>
+                removeProjectTagMutation.mutate({ id: projectId, name })
+              }
             />
           )}
         </div>

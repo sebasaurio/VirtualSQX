@@ -39,6 +39,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "006_custom_projects",
         include_str!("../migrations/006_custom_projects.sql"),
     ),
+    (
+        "007_custom_project_tags",
+        include_str!("../migrations/007_custom_project_tags.sql"),
+    ),
 ];
 
 /// Ruta de datos de la aplicación: `%APPDATA%/SQXOrganizer`.
@@ -1040,6 +1044,33 @@ impl TagRepository for SqliteTagRepository<'_> {
         let rows = stmt.query_map([strategy_id], row_to_tag)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    fn add_to_custom_project(&mut self, tag_id: i64, project_id: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO custom_project_tags (custom_project_id, tag_id) \
+             VALUES (?1, ?2)",
+            rusqlite::params![project_id, tag_id],
+        )?;
+        Ok(())
+    }
+
+    fn remove_from_custom_project(&mut self, tag_id: i64, project_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM custom_project_tags WHERE custom_project_id = ?1 AND tag_id = ?2",
+            rusqlite::params![project_id, tag_id],
+        )?;
+        Ok(())
+    }
+
+    fn for_custom_project(&self, project_id: i64) -> Result<Vec<Tag>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.name FROM tags t \
+             JOIN custom_project_tags cpt ON cpt.tag_id = t.id \
+             WHERE cpt.custom_project_id = ?1 ORDER BY t.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([project_id], row_to_tag)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1195,6 +1226,7 @@ fn row_to_custom_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomProj
         updated_at: row.get(11)?,
         last_seen_at: row.get(12)?,
         notes: row.get(13)?,
+        is_favorite: row.get::<_, i64>(14)? != 0,
     })
 }
 
@@ -1250,7 +1282,7 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         let mut stmt = self.conn.prepare(
             "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
              task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
-             last_seen_at, notes FROM custom_projects WHERE file_path = ?1",
+             last_seen_at, notes, is_favorite FROM custom_projects WHERE file_path = ?1",
         )?;
         let mut rows = stmt.query_map([file_path], row_to_custom_project)?;
         Ok(rows.next().transpose()?)
@@ -1260,8 +1292,8 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         self.conn.execute(
             "INSERT INTO custom_projects (folder_id, file_path, file_name, display_name, \
              sqx_version, task_count, active_task_count, file_hash, file_size, created_at, \
-             updated_at, last_seen_at, notes) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             updated_at, last_seen_at, notes, is_favorite) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             rusqlite::params![
                 project.folder_id,
                 project.file_path,
@@ -1275,7 +1307,8 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
                 project.created_at,
                 project.updated_at,
                 project.last_seen_at,
-                project.notes
+                project.notes,
+                project.is_favorite as i64
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -1285,7 +1318,7 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         let mut stmt = self.conn.prepare(
             "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
              task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
-             last_seen_at, notes FROM custom_projects WHERE id = ?1",
+             last_seen_at, notes, is_favorite FROM custom_projects WHERE id = ?1",
         )?;
         let mut rows = stmt.query_map([id], row_to_custom_project)?;
         Ok(rows.next().transpose()?)
@@ -1295,7 +1328,7 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         let mut stmt = self.conn.prepare(
             "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
              task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
-             last_seen_at, notes FROM custom_projects ORDER BY display_name COLLATE NOCASE",
+             last_seen_at, notes, is_favorite FROM custom_projects ORDER BY display_name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], row_to_custom_project)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1305,7 +1338,7 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         let mut stmt = self.conn.prepare(
             "SELECT id, folder_id, file_path, file_name, display_name, sqx_version, \
              task_count, active_task_count, file_hash, file_size, created_at, updated_at, \
-             last_seen_at, notes FROM custom_projects WHERE folder_id = ?1 \
+             last_seen_at, notes, is_favorite FROM custom_projects WHERE folder_id = ?1 \
              ORDER BY display_name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([folder_id], row_to_custom_project)?;
@@ -1515,6 +1548,32 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         )?;
         let rows = stmt.query_map([project_id], row_to_project_history)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn set_favorite(&mut self, id: i64, favorite: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE custom_projects SET is_favorite = ?1 WHERE id = ?2",
+            rusqlite::params![favorite as i64, id],
+        )?;
+        Ok(())
+    }
+
+    fn tag_names_for_projects(&self) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT cpt.custom_project_id, t.name FROM tags t \
+             JOIN custom_project_tags cpt ON cpt.tag_id = t.id \
+             ORDER BY t.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut map: std::collections::HashMap<i64, Vec<String>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (project_id, name) = row?;
+            map.entry(project_id).or_default().push(name);
+        }
+        Ok(map)
     }
 }
 
@@ -2118,6 +2177,7 @@ mod tests {
                 updated_at: 1,
                 last_seen_at: 1,
                 notes: String::new(),
+                is_favorite: true,
             })
             .unwrap()
         };
@@ -2176,6 +2236,44 @@ mod tests {
             let mut repo = SqliteCustomProjectRepository::new(store.conn());
             repo.add_history(project, "import", None).unwrap();
             assert_eq!(repo.list_history(project).unwrap().len(), 1);
+        }
+
+        // Favorito + tags.
+        {
+            use sqx_application::ports::TagRepository;
+            use sqx_application::use_cases::add_custom_project_tag;
+
+            let p = SqliteCustomProjectRepository::new(store.conn());
+            assert!(p.get(project).unwrap().unwrap().is_favorite);
+            drop(p);
+
+            let mut tag_repo = SqliteTagRepository::new(store.conn());
+            add_custom_project_tag(&mut tag_repo, project, "grid").unwrap();
+            add_custom_project_tag(&mut tag_repo, project, "grid").unwrap(); // idempotente
+            add_custom_project_tag(&mut tag_repo, project, "scalping").unwrap();
+            let tags = tag_repo.for_custom_project(project).unwrap();
+            assert_eq!(tags.len(), 2);
+            assert_eq!(
+                tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+                vec!["grid", "scalping"]
+            );
+            drop(tag_repo);
+
+            let names = SqliteCustomProjectRepository::new(store.conn())
+                .tag_names_for_projects()
+                .unwrap();
+            assert_eq!(names.get(&project).unwrap().len(), 2);
+
+            let mut repo = SqliteCustomProjectRepository::new(store.conn());
+            repo.set_favorite(project, false).unwrap();
+            assert!(!repo.get(project).unwrap().unwrap().is_favorite);
+            drop(repo);
+
+            let mut tag_repo = SqliteTagRepository::new(store.conn());
+            tag_repo
+                .remove_from_custom_project(tags[0].id, project)
+                .unwrap();
+            assert_eq!(tag_repo.for_custom_project(project).unwrap().len(), 1);
         }
 
         // Borrado en cascada: al quitar la carpeta se borran los proyectos.

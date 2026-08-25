@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ProjectListItem } from "../../types";
 import { ProjectCard } from "../ProjectCard";
 
+const noop = () => {};
+
 const base: ProjectListItem = {
   project: {
     id: 1,
@@ -20,22 +22,33 @@ const base: ProjectListItem = {
     updated_at: 0,
     last_seen_at: 0,
     notes: "",
+    is_favorite: false,
   },
   folder_name: "Nasdaq Projects",
+  tags: [],
 };
+
+const renderCard = (
+  props: Partial<React.ComponentProps<typeof ProjectCard>> = {},
+) =>
+  render(
+    <ProjectCard
+      item={base}
+      onOpen={noop}
+      onDuplicate={noop}
+      onOpenFile={noop}
+      onRevealFile={noop}
+      onRemove={noop}
+      onToggleFavorite={noop}
+      onAddTag={noop}
+      onRemoveTag={noop}
+      {...props}
+    />,
+  );
 
 describe("ProjectCard", () => {
   it("muestra nombre, versión, tareas y carpeta", () => {
-    render(
-      <ProjectCard
-        item={base}
-        onOpen={() => {}}
-        onDuplicate={() => {}}
-        onOpenFile={() => {}}
-        onRevealFile={() => {}}
-        onRemove={() => {}}
-      />,
-    );
+    renderCard();
 
     expect(screen.getByText("BUILDER - NASDAQ - H4 - BUY")).toBeInTheDocument();
     expect(screen.getByText("Mine.cfx")).toBeInTheDocument();
@@ -45,16 +58,7 @@ describe("ProjectCard", () => {
   });
 
   it("muestra el tamaño en formato legible", () => {
-    render(
-      <ProjectCard
-        item={base}
-        onOpen={() => {}}
-        onDuplicate={() => {}}
-        onOpenFile={() => {}}
-        onRevealFile={() => {}}
-        onRemove={() => {}}
-      />,
-    );
+    renderCard();
     expect(screen.getByText("225.3 KB")).toBeInTheDocument();
   });
 
@@ -63,21 +67,27 @@ describe("ProjectCard", () => {
     const onDuplicate = vi.fn();
     const onRemove = vi.fn();
     window.confirm = vi.fn(() => true);
-    render(
-      <ProjectCard
-        item={base}
-        onOpen={() => {}}
-        onDuplicate={onDuplicate}
-        onOpenFile={() => {}}
-        onRevealFile={() => {}}
-        onRemove={onRemove}
-      />,
-    );
+    renderCard({ onDuplicate, onRemove });
 
     await user.click(screen.getByTitle("Duplicar proyecto"));
     expect(onDuplicate).toHaveBeenCalledWith(1);
 
     await user.click(screen.getByTitle("Quitar de la biblioteca (no borra el archivo)"));
     expect(onRemove).toHaveBeenCalledWith(1);
+  });
+
+  it("alterna favoritos", async () => {
+    const user = userEvent.setup();
+    const onToggleFavorite = vi.fn();
+    renderCard({ onToggleFavorite });
+
+    await user.click(screen.getByTitle("Marcar como favorito"));
+    expect(onToggleFavorite).toHaveBeenCalledWith(1, true);
+  });
+
+  it("muestra los tags del proyecto", () => {
+    renderCard({ item: { ...base, tags: ["grid", "nasdaq"] } });
+    expect(screen.getByText("#grid")).toBeInTheDocument();
+    expect(screen.getByText("#nasdaq")).toBeInTheDocument();
   });
 });

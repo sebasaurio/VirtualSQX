@@ -254,6 +254,15 @@ export const api = {
   setCustomProjectNotes: (projectId: number, notes: string) =>
     call<void>("set_custom_project_notes", { projectId, notes }),
 
+  setCustomProjectFavorite: (projectId: number, favorite: boolean) =>
+    call<void>("set_custom_project_favorite", { projectId, favorite }),
+
+  addCustomProjectTag: (projectId: number, name: string) =>
+    call<Tag>("add_custom_project_tag", { projectId, name }),
+
+  removeCustomProjectTag: (projectId: number, name: string) =>
+    call<void>("remove_custom_project_tag", { projectId, name }),
+
   removeCustomProject: (projectId: number) =>
     call<void>("remove_custom_project", { projectId }),
 
