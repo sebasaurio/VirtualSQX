@@ -23,6 +23,7 @@ import { StrategyList } from "./components/StrategyList";
 import { StrategyCard } from "./components/StrategyCard";
 import type {
   Collection,
+  ScanProgress,
   SortDir,
   SortKey,
   Strategy,
@@ -66,6 +67,8 @@ export default function App() {
   const [viewMode, setViewMode] = useState<"grid" | "list" | "board">("grid");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedStrategyId, setSelectedStrategyId] = useState<number | null>(null);
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  const [addingFolder, setAddingFolder] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -180,8 +183,16 @@ export default function App() {
     const unlisten = listen("library-changed", () => {
       queryClient.invalidateQueries();
     });
+    const unlistenProgress = listen<ScanProgress>("scan-progress", (event) => {
+      setScanProgress(event.payload);
+    });
+    const unlistenDone = listen("scan-done", () => {
+      setScanProgress(null);
+    });
     return () => {
       unlisten.then((fn) => fn());
+      unlistenProgress.then((fn) => fn());
+      unlistenDone.then((fn) => fn());
     };
   }, []);
 
@@ -190,7 +201,12 @@ export default function App() {
       const path = await api.pickFolder();
       if (!path) return null;
       // SQX guarda las estrategias en subcarpetas: el scan se hace recursivo.
-      return api.addSourceFolder(path, true);
+      setAddingFolder(true);
+      try {
+        return await api.addSourceFolder(path, true);
+      } finally {
+        setAddingFolder(false);
+      }
     },
     onSuccess: (folder) => {
       if (!folder) return;
@@ -519,6 +535,12 @@ export default function App() {
       ? [...sortedItems, ...recentItems].find((i) => i.strategy.id === selectedStrategyId)
       : undefined;
 
+  const scanning =
+    scanProgress !== null ||
+    addingFolder ||
+    scanMutation.isPending ||
+    scanAllMutation.isPending;
+
   return (
     <DndContext
       sensors={sensors}
@@ -527,17 +549,18 @@ export default function App() {
       onDragCancel={() => setActiveDrag(null)}
     >
       <div className="flex h-screen flex-col bg-surface text-foreground">
-        <header className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4">
+        <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-border px-4">
           <div className="font-semibold tracking-tight">SQX Organizer</div>
-          <div className="flex-1" />
           <SearchBar ref={searchRef} />
-          <button
-            className="rounded-md p-1.5 text-muted transition hover:text-accent"
-            title="Configuración"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings className="h-4 w-4" />
-          </button>
+          <div className="flex justify-end">
+            <button
+              className="rounded-md p-1.5 text-muted transition hover:text-accent"
+              title="Configuración"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          </div>
         </header>
 
         <div className="flex min-h-0 flex-1">
@@ -616,7 +639,41 @@ export default function App() {
               }
             }}
           />
-
+          {scanning && (
+            <div className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-surface/95 px-4 py-2 backdrop-blur">
+              <div className="mb-1 flex items-center justify-between gap-3 text-xs text-muted">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="h-3 w-3 shrink-0 animate-spin rounded-full border border-accent border-t-transparent" />
+                  <span className="truncate">
+                    {scanProgress
+                      ? `Cargando estrategias de «${scanProgress.folder_name}»…`
+                      : "Cargando estrategias…"}
+                  </span>
+                </span>
+                {scanProgress && (
+                  <span className="shrink-0 tabular-nums">
+                    {scanProgress.processed} / {scanProgress.total}
+                  </span>
+                )}
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+                {scanProgress ? (
+                  <div
+                    className="h-full rounded-full bg-accent transition-[width] duration-200 ease-out"
+                    style={{
+                      width: `${
+                        scanProgress.total > 0
+                          ? Math.min(100, (scanProgress.processed / scanProgress.total) * 100)
+                          : 100
+                      }%`,
+                    }}
+                  />
+                ) : (
+                  <div className="h-full w-full animate-pulse rounded-full bg-accent" />
+                )}
+              </div>
+            </div>
+          )}
           <main className="min-w-0 flex-1 overflow-y-auto p-4">
             {strategiesQuery.isError && (
               <div className="mb-3 rounded-md border border-red-400/40 bg-red-400/10 px-3 py-2 text-sm text-red-400">

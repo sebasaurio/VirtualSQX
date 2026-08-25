@@ -52,6 +52,14 @@ export interface ScanSummary {
   scanned: number;
 }
 
+/** Progreso de un escaneo de carpeta fuente (evento `scan-progress`). */
+export interface ScanProgress {
+  folder_id: number;
+  folder_name: string;
+  processed: number;
+  total: number;
+}
+
 export interface VirtualFolder {
   id: number;
   name: string;

@@ -30,6 +30,21 @@ struct AppState {
     watcher: Mutex<Option<NotifyFolderWatcher>>,
 }
 
+/// Progreso de un escaneo de carpeta fuente, emitido como `scan-progress`.
+#[derive(Clone, serde::Serialize)]
+struct ScanProgress {
+    folder_id: i64,
+    folder_name: String,
+    processed: usize,
+    total: usize,
+}
+
+/// Fin de un escaneo, emitido como `scan-done`.
+#[derive(Clone, serde::Serialize)]
+struct ScanDone {
+    folder_id: i64,
+}
+
 /// Lista las carpetas fuente registradas.
 #[tauri::command]
 fn list_source_folders(state: State<'_, AppState>) -> Result<Vec<SourceFolder>> {
@@ -39,54 +54,117 @@ fn list_source_folders(state: State<'_, AppState>) -> Result<Vec<SourceFolder>> 
 }
 
 /// Añade una carpeta fuente (física) a la biblioteca y la escanea al instante.
+///
+/// Se ejecuta de forma asíncrona (en un hilo de trabajo) para no bloquear la UI;
+/// emite eventos `scan-progress` y `scan-done` para que el frontend muestre
+/// una barra de progreso mientras se cargan las estrategias.
 #[tauri::command]
-fn add_source_folder(
+async fn add_source_folder(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
     recursive: bool,
 ) -> Result<SourceFolder> {
-    let mut store = state.store.lock().unwrap();
-    let folder = {
-        let mut repo = SqliteSourceFolderRepository::new(store.conn());
-        use_cases::add_source_folder(&mut repo, &path, recursive)?
-    };
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store_guard = store.lock().unwrap();
+        let folder = {
+            let mut repo = SqliteSourceFolderRepository::new(store_guard.conn());
+            use_cases::add_source_folder(&mut repo, &path, recursive)?
+        };
 
-    // El scan inmediato evita depender del watcher (que solo reacciona a eventos futuros).
-    let fs = WindowsFileSystem;
-    let hasher = Sha256Hasher;
-    let parser = SqxParserImpl;
-    let mut strategy_repo = SqliteStrategyRepository::new(store.conn());
-    use_cases::scan_source_folder(&fs, &hasher, &parser, &mut strategy_repo, &folder)?;
-    let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
-    source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
-
-    Ok(folder)
+        // El scan inmediato evita depender del watcher (que solo reacciona a eventos futuros).
+        let fs = WindowsFileSystem;
+        let hasher = Sha256Hasher;
+        let parser = SqxParserImpl;
+        let mut strategy_repo = SqliteStrategyRepository::new(store_guard.conn());
+        let folder_id = folder.id;
+        let folder_name = folder.name.clone();
+        let mut on_progress = |processed: usize, total: usize| {
+            let _ = app.emit(
+                "scan-progress",
+                ScanProgress {
+                    folder_id,
+                    folder_name: folder_name.clone(),
+                    processed,
+                    total,
+                },
+            );
+        };
+        use_cases::scan_source_folder(
+            &fs,
+            &hasher,
+            &parser,
+            &mut strategy_repo,
+            &folder,
+            &mut on_progress,
+        )?;
+        let mut source_repo = SqliteSourceFolderRepository::new(store_guard.conn());
+        source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
+        drop(store_guard);
+        let _ = app.emit("scan-done", ScanDone { folder_id });
+        Ok(folder)
+    })
+    .await
+    .map_err(|e| sqx_shared::Error::Message(format!("scan task failed: {e}")))?
 }
 
 /// Escanea una carpeta fuente: descubre estrategias y actualiza la biblioteca.
+///
+/// Asíncrono (hilo de trabajo) para no bloquear la UI; emite `scan-progress`
+/// y `scan-done` para la barra de progreso.
 #[tauri::command]
-fn scan_source_folder(state: State<'_, AppState>, folder_id: i64) -> Result<ScanSummary> {
-    let mut store = state.store.lock().unwrap();
-    let folder = {
-        let repo = SqliteSourceFolderRepository::new(store.conn());
-        repo.get(folder_id)?.ok_or_else(|| {
-            sqx_shared::Error::Message(format!("source folder {folder_id} not found"))
-        })?
-    };
+async fn scan_source_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    folder_id: i64,
+) -> Result<ScanSummary> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store_guard = store.lock().unwrap();
+        let folder = {
+            let repo = SqliteSourceFolderRepository::new(store_guard.conn());
+            repo.get(folder_id)?.ok_or_else(|| {
+                sqx_shared::Error::Message(format!("source folder {folder_id} not found"))
+            })?
+        };
 
-    let fs = WindowsFileSystem;
-    let hasher = Sha256Hasher;
-    let parser = SqxParserImpl;
+        let fs = WindowsFileSystem;
+        let hasher = Sha256Hasher;
+        let parser = SqxParserImpl;
 
-    let mut repo = SqliteStrategyRepository::new(store.conn());
-    let summary = use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder)?;
+        let mut repo = SqliteStrategyRepository::new(store_guard.conn());
+        let folder_name = folder.name.clone();
+        let mut on_progress = |processed: usize, total: usize| {
+            let _ = app.emit(
+                "scan-progress",
+                ScanProgress {
+                    folder_id,
+                    folder_name: folder_name.clone(),
+                    processed,
+                    total,
+                },
+            );
+        };
+        let summary = use_cases::scan_source_folder(
+            &fs,
+            &hasher,
+            &parser,
+            &mut repo,
+            &folder,
+            &mut on_progress,
+        )?;
 
-    let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
-    source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
-    let auto_tags = summary.auto_tags.clone();
-    drop(store);
-    apply_auto_tags(&state.store, auto_tags);
-    Ok(summary)
+        let mut source_repo = SqliteSourceFolderRepository::new(store_guard.conn());
+        source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
+        let auto_tags = summary.auto_tags.clone();
+        drop(store_guard);
+        apply_auto_tags(&store, auto_tags);
+        let _ = app.emit("scan-done", ScanDone { folder_id });
+        Ok(summary)
+    })
+    .await
+    .map_err(|e| sqx_shared::Error::Message(format!("scan task failed: {e}")))?
 }
 
 /// Aplica los tags automáticos sugeridos por un scan (broker + instrumento).
@@ -127,43 +205,70 @@ fn list_strategies(
     )
 }
 
-/// Escanea todas las carpetas fuente habilitadas.
+/// Escanea todas las carpetas fuente habilitadas (asíncrono, con progreso).
 #[tauri::command]
-fn scan_all_source_folders(state: State<'_, AppState>) -> Result<ScanSummary> {
-    let mut store = state.store.lock().unwrap();
-    let folders = {
-        let repo = SqliteSourceFolderRepository::new(store.conn());
-        repo.list()?
-    };
+async fn scan_all_source_folders(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScanSummary> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store_guard = store.lock().unwrap();
+        let folders = {
+            let repo = SqliteSourceFolderRepository::new(store_guard.conn());
+            repo.list()?
+        };
 
-    let fs = WindowsFileSystem;
-    let hasher = Sha256Hasher;
-    let parser = SqxParserImpl;
+        let fs = WindowsFileSystem;
+        let hasher = Sha256Hasher;
+        let parser = SqxParserImpl;
 
-    let mut total = ScanSummary {
-        added: 0,
-        updated: 0,
-        scanned: 0,
-        auto_tags: Vec::new(),
-    };
-    for folder in folders {
-        if !folder.enabled {
-            continue;
+        let mut total = ScanSummary {
+            added: 0,
+            updated: 0,
+            scanned: 0,
+            auto_tags: Vec::new(),
+        };
+        for folder in folders {
+            if !folder.enabled {
+                continue;
+            }
+            let mut strategy_repo = SqliteStrategyRepository::new(store_guard.conn());
+            let folder_name = folder.name.clone();
+            let mut on_progress = |processed: usize, total_files: usize| {
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress {
+                        folder_id: folder.id,
+                        folder_name: folder_name.clone(),
+                        processed,
+                        total: total_files,
+                    },
+                );
+            };
+            let summary = use_cases::scan_source_folder(
+                &fs,
+                &hasher,
+                &parser,
+                &mut strategy_repo,
+                &folder,
+                &mut on_progress,
+            )?;
+            total.added += summary.added;
+            total.updated += summary.updated;
+            total.scanned += summary.scanned;
+            total.auto_tags.extend(summary.auto_tags);
+            let mut source_repo = SqliteSourceFolderRepository::new(store_guard.conn());
+            source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
         }
-        let mut strategy_repo = SqliteStrategyRepository::new(store.conn());
-        let summary =
-            use_cases::scan_source_folder(&fs, &hasher, &parser, &mut strategy_repo, &folder)?;
-        total.added += summary.added;
-        total.updated += summary.updated;
-        total.scanned += summary.scanned;
-        total.auto_tags.extend(summary.auto_tags);
-        let mut source_repo = SqliteSourceFolderRepository::new(store.conn());
-        source_repo.update_last_scan(folder.id, use_cases::now_unix())?;
-    }
-    let auto_tags = std::mem::take(&mut total.auto_tags);
-    drop(store);
-    apply_auto_tags(&state.store, auto_tags);
-    Ok(total)
+        let auto_tags = std::mem::take(&mut total.auto_tags);
+        drop(store_guard);
+        apply_auto_tags(&store, auto_tags);
+        let _ = app.emit("scan-done", ScanDone { folder_id: 0 });
+        Ok(total)
+    })
+    .await
+    .map_err(|e| sqx_shared::Error::Message(format!("scan task failed: {e}")))?
 }
 
 /// Elimina el registro de una carpeta fuente y las estrategias indexadas de ella.
@@ -220,7 +325,11 @@ fn export_backup(dest_path: String) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Escanea una carpeta fuente por id (usado desde el hilo del watcher).
-fn scan_folder_internal(store: &Arc<Mutex<SqliteStore>>, folder_id: i64) {
+fn scan_folder_internal(
+    app: &tauri::AppHandle,
+    store: &Arc<Mutex<SqliteStore>>,
+    folder_id: i64,
+) {
     let mut conn_guard = store.lock().unwrap();
     let folder = {
         let repo = SqliteSourceFolderRepository::new(conn_guard.conn());
@@ -233,7 +342,19 @@ fn scan_folder_internal(store: &Arc<Mutex<SqliteStore>>, folder_id: i64) {
     let hasher = Sha256Hasher;
     let parser = SqxParserImpl;
     let mut repo = SqliteStrategyRepository::new(conn_guard.conn());
-    let summary = use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder);
+    let folder_name = folder.name.clone();
+    let mut on_progress = |processed: usize, total: usize| {
+        let _ = app.emit(
+            "scan-progress",
+            ScanProgress {
+                folder_id,
+                folder_name: folder_name.clone(),
+                processed,
+                total,
+            },
+        );
+    };
+    let summary = use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut on_progress);
     let auto_tags = match &summary {
         Ok(s) => s.auto_tags.clone(),
         Err(_) => Vec::new(),
@@ -244,6 +365,7 @@ fn scan_folder_internal(store: &Arc<Mutex<SqliteStore>>, folder_id: i64) {
     }
     drop(conn_guard);
     apply_auto_tags(store, auto_tags);
+    let _ = app.emit("scan-done", ScanDone { folder_id });
 }
 
 /// Arranca (o reconstruye) la vigilancia sobre todas las carpetas fuente.
@@ -278,7 +400,7 @@ fn start_watching(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(
             }
         };
         if let Some(id) = containing_folder(&changed_path, &folders) {
-            scan_folder_internal(&store, id);
+            scan_folder_internal(&handle, &store, id);
         }
         let _ = handle.emit("library-changed", ());
     })

@@ -102,6 +102,9 @@ pub fn add_source_folder<R: SourceFolderRepository>(
 
 /// Escanea una carpeta fuente: descubre archivos, calcula hash y metadatos,
 /// y hace upsert de las estrategias sin duplicar registros.
+///
+/// `on_progress(procesados, total)` se invoca por cada archivo para que la UI
+/// pueda mostrar una barra de progreso sin bloquearse.
 pub fn scan_source_folder<
     FS: FileSystemPort,
     H: HasherPort,
@@ -113,8 +116,10 @@ pub fn scan_source_folder<
     parser: &P,
     repo: &mut R,
     folder: &SourceFolder,
+    on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<ScanSummary> {
     let files = fs.walk_strategy_files(Path::new(&folder.path), folder.recursive)?;
+    let total = files.len();
     let mut summary = ScanSummary {
         added: 0,
         updated: 0,
@@ -122,7 +127,8 @@ pub fn scan_source_folder<
         auto_tags: Vec::new(),
     };
 
-    for path in files {
+    for (idx, path) in files.into_iter().enumerate() {
+        on_progress(idx + 1, total);
         let bytes = fs.read_bytes(&path)?;
         let hash = hasher.sha256_hex(&bytes);
         let meta = fs.meta(&path)?;
@@ -1222,15 +1228,17 @@ mod tests {
             last_scan_at: None,
         };
 
-        let summary = scan_source_folder(&fs, &StubHasher, &StubParser, &mut repo, &folder)
-            .expect("scan should succeed");
+        let mut noop = |_: usize, _: usize| {};
+        let summary =
+            scan_source_folder(&fs, &StubHasher, &StubParser, &mut repo, &folder, &mut noop)
+                .expect("scan should succeed");
 
         assert_eq!(summary.added, 2);
         assert_eq!(summary.updated, 0);
         assert_eq!(repo.items.len(), 2);
 
         // Falta de duplicados: segundo scan no añade nada, solo actualiza.
-        let second = scan_source_folder(&fs, &StubHasher, &StubParser, &mut repo, &folder)
+        let second = scan_source_folder(&fs, &StubHasher, &StubParser, &mut repo, &folder, &mut noop)
             .expect("second scan should succeed");
         assert_eq!(second.added, 0);
         assert_eq!(second.updated, 2);

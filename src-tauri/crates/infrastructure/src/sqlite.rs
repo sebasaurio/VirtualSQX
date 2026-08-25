@@ -1136,6 +1136,7 @@ mod tests {
                 &NullParser,
                 &mut SqliteStrategyRepository::new(store.conn()),
                 &folder,
+                &mut |_, _| {},
             )
             .unwrap();
             assert_eq!(summary.added, 2);
@@ -1168,6 +1169,7 @@ mod tests {
             &NullParser,
             &mut SqliteStrategyRepository::new(store.conn()),
             &folder,
+            &mut |_, _| {},
         )
         .unwrap();
 
