@@ -100,7 +100,7 @@ fn parse_config(config: &str) -> ProjectMetadata {
     let mut tasks = Vec::new();
     for (pos, cap) in RE_TASK.captures_iter(config).enumerate() {
         let attrs = cap[1].to_string();
-        let task_type = ProjectTaskType::from_str(&attr(&attrs, "type").unwrap_or_default());
+        let task_type = ProjectTaskType::parse(&attr(&attrs, "type").unwrap_or_default());
         let name = attr(&attrs, "name").unwrap_or_default();
         let task_xml_file = attr(&attrs, "taskXMLFile").unwrap_or_default();
         if name.is_empty() && task_type == ProjectTaskType::Other {
