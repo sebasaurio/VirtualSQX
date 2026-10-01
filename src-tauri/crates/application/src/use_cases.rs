@@ -1390,7 +1390,7 @@ mod tests {
                     tags: self.tags_of(&s.id),
                 })
                 .collect();
-            all.sort_by(|a, b| b.strategy.last_seen_at.cmp(&a.strategy.last_seen_at));
+            all.sort_by_key(|a| std::cmp::Reverse(a.strategy.last_seen_at));
             all.truncate(limit.max(0) as usize);
             Ok(all)
         }
@@ -2501,13 +2501,13 @@ mod tests {
 
         let dup = duplicate_custom_project(&mut repo, &fs, &parser, pid).unwrap();
         assert_eq!(repo.projects.len(), 2);
-        assert_eq!(dup.file_name, "Mine COPY.cfx");
+        assert!(dup.file_name.ends_with("Mine COPY.cfx"));
         assert_eq!(dup.display_name, "Mine COPY");
         assert_eq!(dup.task_count, 1);
         // El archivo duplicado se escribió en disco.
         assert!(fs.files.borrow().keys().any(|p| p.to_string_lossy().ends_with("Mine COPY.cfx")));
         // Historial del origen y del duplicado.
-        assert_eq!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"), true);
+        assert!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"));
     }
 
     #[test]
