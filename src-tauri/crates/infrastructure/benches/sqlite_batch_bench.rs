@@ -35,9 +35,9 @@ fn run_optimized(conn: &mut Connection, ids: &[i64], status: StrategyStatus) {
 
         for i in 0..chunk.len() {
             if i > 0 {
-                sql.push_str(",");
+                sql.push(',');
             }
-            sql.push_str("?");
+            sql.push('?');
         }
         sql.push(')');
 

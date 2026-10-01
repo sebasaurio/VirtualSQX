@@ -2262,9 +2262,10 @@ mod tests {
             use sqx_application::ports::TagRepository;
             use sqx_application::use_cases::add_custom_project_tag;
 
-            let p = SqliteCustomProjectRepository::new(store.conn());
-            assert!(p.get(project).unwrap().unwrap().is_favorite);
-            drop(p);
+            {
+                let p = SqliteCustomProjectRepository::new(store.conn());
+                assert!(p.get(project).unwrap().unwrap().is_favorite);
+            }
 
             let mut tag_repo = SqliteTagRepository::new(store.conn());
             add_custom_project_tag(&mut tag_repo, project, "grid").unwrap();
@@ -2276,17 +2277,19 @@ mod tests {
                 tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
                 vec!["grid", "scalping"]
             );
-            drop(tag_repo);
+
+            // Drop manual borrado
 
             let names = SqliteCustomProjectRepository::new(store.conn())
                 .tag_names_for_projects()
                 .unwrap();
             assert_eq!(names.get(&project).unwrap().len(), 2);
 
-            let mut repo = SqliteCustomProjectRepository::new(store.conn());
-            repo.set_favorite(project, false).unwrap();
-            assert!(!repo.get(project).unwrap().unwrap().is_favorite);
-            drop(repo);
+            {
+                let mut repo = SqliteCustomProjectRepository::new(store.conn());
+                repo.set_favorite(project, false).unwrap();
+                assert!(!repo.get(project).unwrap().unwrap().is_favorite);
+            }
 
             let mut tag_repo = SqliteTagRepository::new(store.conn());
             tag_repo
