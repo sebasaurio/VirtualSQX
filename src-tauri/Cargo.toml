@@ -23,6 +23,7 @@ sqx-domain = { path = "crates/domain" }
 sqx-application = { path = "crates/application" }
 sqx-infrastructure = { path = "crates/infrastructure" }
 sqx-shared = { path = "crates/shared" }
+open = "5.4.4"
 
 [workspace]
 members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/shared"]

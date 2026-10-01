@@ -698,14 +698,7 @@ fn list_custom_project_history(
 /// Abre un proyecto `.cfx` con su aplicación asociada (SQX).
 #[tauri::command]
 fn open_custom_project_file(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("cmd")
-        .arg("/C")
-        .arg("start")
-        .arg("")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
-    Ok(())
+    open::that(&file_path).map_err(|e| e.into())
 }
 
 /// Muestra un proyecto en el Explorador de Windows (seleccionado).
