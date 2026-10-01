@@ -698,24 +698,16 @@ fn list_custom_project_history(
 /// Abre un proyecto `.cfx` con su aplicación asociada (SQX).
 #[tauri::command]
 fn open_custom_project_file(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("cmd")
-        .arg("/C")
-        .arg("start")
-        .arg("")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::open_path(&file_path, None::<&str>)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
 /// Muestra un proyecto en el Explorador de Windows (seleccionado).
 #[tauri::command]
 fn reveal_custom_project_file(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::reveal_item_in_dir(&file_path)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
