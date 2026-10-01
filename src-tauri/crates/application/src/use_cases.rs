@@ -2501,7 +2501,7 @@ mod tests {
 
         let dup = duplicate_custom_project(&mut repo, &fs, &parser, pid).unwrap();
         assert_eq!(repo.projects.len(), 2);
-        assert_eq!(dup.file_name, "Mine COPY.cfx");
+        assert_eq!(dup.file_name, "C:\\Projects\\Mine COPY.cfx");
         assert_eq!(dup.display_name, "Mine COPY");
         assert_eq!(dup.task_count, 1);
         // El archivo duplicado se escribió en disco.

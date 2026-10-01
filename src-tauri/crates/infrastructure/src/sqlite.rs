@@ -1253,7 +1253,7 @@ fn row_to_project_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectTask>
         id: row.get(0)?,
         project_id: row.get(1)?,
         position: row.get(2)?,
-        task_type: ProjectTaskType::from_str(&row.get::<_, String>(3)?),
+        task_type: ProjectTaskType::from_string(&row.get::<_, String>(3)?),
         name: row.get(4)?,
         title: row.get(5)?,
         active: row.get::<_, i64>(6)? != 0,
@@ -1280,7 +1280,7 @@ fn row_to_project_version(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectVe
         version_no: row.get(2)?,
         file_hash: FileHash::new(row.get::<_, String>(3)?),
         size_bytes: row.get(4)?,
-        source: VersionSource::from_str(&row.get::<_, String>(5)?),
+        source: VersionSource::from_string(&row.get::<_, String>(5)?),
         created_at: row.get(6)?,
     })
 }
