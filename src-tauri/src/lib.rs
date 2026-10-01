@@ -711,11 +711,8 @@ fn open_custom_project_file(file_path: String) -> Result<()> {
 /// Muestra un proyecto en el Explorador de Windows (seleccionado).
 #[tauri::command]
 fn reveal_custom_project_file(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::reveal_item_in_dir(&file_path)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
@@ -1221,11 +1218,8 @@ fn remove_strategy(state: State<'_, AppState>, strategy_id: i64) -> Result<()> {
 /// espacios o comas abren la ubicación equivocada).
 #[tauri::command]
 fn reveal_strategy_in_explorer(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::reveal_item_in_dir(&file_path)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
