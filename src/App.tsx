@@ -282,6 +282,7 @@ export default function App() {
   };
 
   const exportCsv = async () => {
+    const folderMap = new Map(folders.map(f => [f.id, f.name]));
     const rows = sortedItems.map((item) => ({
       nombre: item.strategy.display_name,
       simbolo: item.strategy.symbol ?? "",
@@ -300,7 +301,7 @@ export default function App() {
       carpeta:
         item.folder_id == null
           ? "Unorganized"
-          : (folders.find((f) => f.id === item.folder_id)?.name ?? ""),
+          : (folderMap.get(item.folder_id) ?? ""),
       tags: item.tags.join(" | "),
       notas: item.strategy.notes,
       archivo: item.strategy.file_path,
