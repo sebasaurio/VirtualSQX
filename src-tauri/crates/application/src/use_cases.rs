@@ -1094,7 +1094,7 @@ fn next_available_path(dir: &str, stem: &str, suffix: &str, ext: &str) -> String
     let base = if dir.is_empty() {
         format!("{stem} {suffix}.{ext}")
     } else {
-        format!("{dir}\\{stem} {suffix}.{ext}")
+        Path::new(dir).join(format!("{stem} {suffix}.{ext}")).to_string_lossy().to_string()
     };
     if !Path::new(&base).exists() {
         return base;
@@ -1104,7 +1104,7 @@ fn next_available_path(dir: &str, stem: &str, suffix: &str, ext: &str) -> String
         let candidate = if dir.is_empty() {
             format!("{stem} {suffix} {n}.{ext}")
         } else {
-            format!("{dir}\\{stem} {suffix} {n}.{ext}")
+            Path::new(dir).join(format!("{stem} {suffix} {n}.{ext}")).to_string_lossy().to_string()
         };
         if !Path::new(&candidate).exists() {
             return candidate;
@@ -1416,20 +1416,22 @@ mod tests {
                 .collect())
         }
         fn facets(&self) -> Result<LibraryFacets> {
-            let mut instruments: Vec<String> = Vec::new();
-            let mut brokers: Vec<String> = Vec::new();
+            let mut instrument_set = std::collections::HashSet::new();
+            let mut broker_set = std::collections::HashSet::new();
             for s in &self.items {
                 if let Some(i) = &s.instrument {
-                    if !i.is_empty() && !instruments.iter().any(|v| v == i) {
-                        instruments.push(i.clone());
+                    if !i.is_empty() {
+                        instrument_set.insert(i.as_str());
                     }
                 }
                 if let Some(b) = &s.broker {
-                    if !b.is_empty() && !brokers.iter().any(|v| v == b) {
-                        brokers.push(b.clone());
+                    if !b.is_empty() {
+                        broker_set.insert(b.as_str());
                     }
                 }
             }
+            let mut instruments: Vec<String> = instrument_set.into_iter().map(String::from).collect();
+            let mut brokers: Vec<String> = broker_set.into_iter().map(String::from).collect();
             instruments.sort();
             brokers.sort();
             Ok(LibraryFacets {
@@ -2487,13 +2489,13 @@ mod tests {
     #[test]
     fn duplicate_registers_copy_with_renamed_internal_name() {
         let fs = WritableFs::default();
-        let path = PathBuf::from("C:\\Projects\\Mine.cfx");
+        let path = PathBuf::from(if cfg!(windows) { "C:\\Projects\\Mine.cfx" } else { "/Projects/Mine.cfx" });
         fs.files.borrow_mut().insert(path.clone(), b"Mine\n".to_vec());
         let hasher = ContentHasher;
         let parser = StubCfxParser;
         let mut repo = MemCustomProjectRepo::default();
 
-        let folder = CustomProjectFolder { id: 1, path: "C:\\Projects".into(), name: "P".into(), recursive: true, enabled: true, last_scan_at: None };
+        let folder = CustomProjectFolder { id: 1, path: if cfg!(windows) { "C:\\Projects".into() } else { "/Projects".into() }, name: "P".into(), recursive: true, enabled: true, last_scan_at: None };
         let mut progress = |_p: usize, _t: usize| {};
         scan_custom_projects_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut progress).unwrap();
         let pid = repo.projects[0].id;
