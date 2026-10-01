@@ -2507,7 +2507,7 @@ mod tests {
         // El archivo duplicado se escribió en disco.
         assert!(fs.files.borrow().keys().any(|p| p.to_string_lossy().ends_with("Mine COPY.cfx")));
         // Historial del origen y del duplicado.
-        assert_eq!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"), true);
+        assert!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"));
     }
 
     #[test]

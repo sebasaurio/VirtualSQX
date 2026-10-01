@@ -58,7 +58,7 @@ impl ProjectTaskType {
 
 impl ProjectTaskType {
     /// Interpreta el valor de `type` del XML de config (desconocido -> `Other`).
-    pub fn from_str(raw: &str) -> ProjectTaskType {
+    pub fn from_string(raw: &str) -> ProjectTaskType {
         match raw {
             "Build" => ProjectTaskType::Build,
             "Retest" => ProjectTaskType::Retest,
@@ -150,7 +150,7 @@ impl VersionSource {
 }
 
 impl VersionSource {
-    pub fn from_str(raw: &str) -> VersionSource {
+    pub fn from_string(raw: &str) -> VersionSource {
         match raw {
             "IMPORT" => VersionSource::Import,
             "SCAN" => VersionSource::Scan,
