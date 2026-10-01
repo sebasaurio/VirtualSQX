@@ -428,19 +428,37 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     }
 
     fn move_strategies_to_folder(&mut self, ids: &[i64], folder_id: Option<i64>) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+
         let tx = self.conn.transaction()?;
-        for id in ids {
-            tx.execute(
-                "DELETE FROM strategy_folders WHERE strategy_id = ?1",
-                rusqlite::params![id],
-            )?;
+
+        // SQLite typically limits bound parameters to 999 or 32766 depending on the version.
+        // We use a safe chunk size of 400 parameters max per query.
+        for chunk in ids.chunks(400) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let del_sql = format!("DELETE FROM strategy_folders WHERE strategy_id IN ({})", placeholders);
+            let params: Vec<&dyn rusqlite::ToSql> = chunk.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+
+            tx.execute(&del_sql, rusqlite::params_from_iter(params.iter()))?;
+
             if let Some(fid) = folder_id {
-                tx.execute(
-                    "INSERT INTO strategy_folders (strategy_id, folder_id) VALUES (?1, ?2)",
-                    rusqlite::params![id, fid],
-                )?;
+                let mut ins_sql = String::from("INSERT INTO strategy_folders (strategy_id, folder_id) VALUES ");
+                let ins_placeholders = vec!["(?, ?)"; chunk.len()].join(", ");
+                ins_sql.push_str(&ins_placeholders);
+
+                let mut ins_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(chunk.len() * 2);
+                for id in chunk {
+                    ins_params.push(Box::new(*id));
+                    ins_params.push(Box::new(fid));
+                }
+
+                let params_refs: Vec<&dyn rusqlite::ToSql> = ins_params.iter().map(|p| p.as_ref()).collect();
+                tx.execute(&ins_sql, rusqlite::params_from_iter(params_refs.iter()))?;
             }
         }
+
         tx.commit()?;
         Ok(())
     }
