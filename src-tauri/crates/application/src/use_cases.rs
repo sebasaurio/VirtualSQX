@@ -1390,7 +1390,7 @@ mod tests {
                     tags: self.tags_of(&s.id),
                 })
                 .collect();
-            all.sort_by(|a, b| b.strategy.last_seen_at.cmp(&a.strategy.last_seen_at));
+            all.sort_by_key(|a| std::cmp::Reverse(a.strategy.last_seen_at));
             all.truncate(limit.max(0) as usize);
             Ok(all)
         }
@@ -2507,7 +2507,7 @@ mod tests {
         // El archivo duplicado se escribió en disco.
         assert!(fs.files.borrow().keys().any(|p| p.to_string_lossy().ends_with("Mine COPY.cfx")));
         // Historial del origen y del duplicado.
-        assert_eq!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"), true);
+        assert!(repo.list_history(pid).unwrap().iter().any(|h| h.action == "duplicated_as"));
     }
 
     #[test]
