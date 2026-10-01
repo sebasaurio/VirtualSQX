@@ -17,4 +17,9 @@ regex = { workspace = true }
 notify = { workspace = true }
 
 [dev-dependencies]
+criterion= "0.5"
 tempfile = "3"
+
+[[bench]]
+name = "sqlite_batch_bench"
+harness = false

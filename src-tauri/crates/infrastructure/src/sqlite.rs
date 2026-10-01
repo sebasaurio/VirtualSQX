@@ -411,17 +411,36 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     }
 
     fn set_status_batch(&mut self, ids: &[i64], status: StrategyStatus) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         let tx = self.conn.transaction()?;
-        {
-            let mut stmt =
-                tx.prepare("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id = ?3")?;
-            for id in ids {
-                stmt.execute(rusqlite::params![
-                    status.as_str(),
-                    sqx_application::use_cases::now_unix(),
-                    id
-                ])?;
+        let chunk_size = 900;
+        let status_str = status.as_str();
+        let updated_at = sqx_application::use_cases::now_unix();
+
+        for chunk in ids.chunks(chunk_size) {
+            let mut sql = String::with_capacity(64 + chunk.len() * 2);
+            sql.push_str("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id IN (");
+
+            for i in 0..chunk.len() {
+                if i > 0 {
+                    sql.push(',');
+                }
+                sql.push('?');
             }
+            sql.push(')');
+
+            let mut stmt = tx.prepare_cached(&sql)?;
+            let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 2);
+            params.push(&status_str);
+            params.push(&updated_at);
+
+            for id in chunk {
+                params.push(id);
+            }
+
+            stmt.execute(rusqlite::params_from_iter(params))?;
         }
         tx.commit()?;
         Ok(())
