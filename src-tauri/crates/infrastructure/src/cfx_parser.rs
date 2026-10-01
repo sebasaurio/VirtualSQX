@@ -14,9 +14,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use sqx_application::ports::{CfxParser, TaskDetail};
-use sqx_domain::custom_project::{
-    ParsedDatabank, ParsedTask, ProjectMetadata, ProjectTaskType,
-};
+use sqx_domain::custom_project::{ParsedDatabank, ParsedTask, ProjectMetadata, ProjectTaskType};
 
 /// Implementación del parser de `.cfx` basada en el formato real de SQX.
 #[derive(Debug, Default)]
@@ -100,7 +98,7 @@ fn parse_config(config: &str) -> ProjectMetadata {
     let mut tasks = Vec::new();
     for (pos, cap) in RE_TASK.captures_iter(config).enumerate() {
         let attrs = cap[1].to_string();
-        let task_type = ProjectTaskType::from_str(&attr(&attrs, "type").unwrap_or_default());
+        let task_type = ProjectTaskType::from_raw_str(&attr(&attrs, "type").unwrap_or_default());
         let name = attr(&attrs, "name").unwrap_or_default();
         let task_xml_file = attr(&attrs, "taskXMLFile").unwrap_or_default();
         if name.is_empty() && task_type == ProjectTaskType::Other {
@@ -171,12 +169,15 @@ static RE_CLEAR_DATABANK: LazyLock<Regex> =
 static RE_MM_METHOD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<Method\s+type="([^"]*)"[^>]*use="true""#).expect("valid regex")
 });
-static RE_MONEY_MGMT_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<MoneyManagement>(.*?)</MoneyManagement>").expect("valid regex"));
-static RE_INITIAL_CAPITAL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<InitialCapital>([^<]*)</InitialCapital>"#).expect("valid regex"));
-static RE_MAX_DRAWDOWN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<RiskManagement\b[^>]*maxDrawdown="([^"]*)""#).expect("valid regex"));
+static RE_MONEY_MGMT_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<MoneyManagement>(.*?)</MoneyManagement>").expect("valid regex")
+});
+static RE_INITIAL_CAPITAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<InitialCapital>([^<]*)</InitialCapital>"#).expect("valid regex")
+});
+static RE_MAX_DRAWDOWN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<RiskManagement\b[^>]*maxDrawdown="([^"]*)""#).expect("valid regex")
+});
 static RE_RANKING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<Ranking\s+type="([^"]+)""#).expect("valid regex"));
 static RE_MAX_STRATEGIES: LazyLock<Regex> =
@@ -187,10 +188,12 @@ static RE_CHART_DATA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<Chart\s+symbol="([^"]*)"\s+timeframe="([^"]*)"[^>]*\bspread="([^"]*)""#)
         .expect("valid regex")
 });
-static RE_ACCEPTANCE_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<AcceptanceSettings>(.*?)</AcceptanceSettings>").expect("valid regex"));
-static RE_CONDITION_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?s)<Condition\s+use="true">(.*?)</Condition>"#).expect("valid regex"));
+static RE_ACCEPTANCE_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<AcceptanceSettings>(.*?)</AcceptanceSettings>").expect("valid regex")
+});
+static RE_CONDITION_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?s)<Condition\s+use="true">(.*?)</Condition>"#).expect("valid regex")
+});
 static RE_COLUMN_VALUE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<Column-Value\b[^>]*\bcolumn="([^"]+)""#).expect("valid regex"));
 static RE_NUMERIC_VALUE: LazyLock<Regex> =
@@ -201,8 +204,9 @@ static RE_BROKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<Broker\b[^>]*name="([^"]*)""#).expect("valid regex"));
 static RE_RESOURCE_SYMBOL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<Symbol\b[^>]*name="([^"]+)""#).expect("valid regex"));
-static RE_STRATEGY_TYPE_IMPROVE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<StrategyType\b[^>]*improveDatabank="([^"]*)""#).expect("valid regex"));
+static RE_STRATEGY_TYPE_IMPROVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<StrategyType\b[^>]*improveDatabank="([^"]*)""#).expect("valid regex")
+});
 static RE_MARKET_SIDES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<MarketSides\s+type="([^"]*)""#).expect("valid regex"));
 static RE_RULES_CHART: LazyLock<Regex> =
@@ -261,7 +265,9 @@ fn parse_task_detail(xml_text: &str) -> TaskDetail {
             push_value(
                 &mut detail.key_values,
                 "Directorio SQX",
-                RE_SAVETOFILES_DIR.captures(xml_text).map(|c| c[1].to_string()),
+                RE_SAVETOFILES_DIR
+                    .captures(xml_text)
+                    .map(|c| c[1].to_string()),
             );
             push_value(
                 &mut detail.key_values,
@@ -278,7 +284,9 @@ fn parse_task_detail(xml_text: &str) -> TaskDetail {
                     .map(|c| c[1].to_string()),
             );
             if let Some(cap) = RE_SAVETOFILES_SRC.captures(xml_text) {
-                if xml_text.contains("<SaveSourceCode") && xml_text.contains(">true</SaveSourceCode>") {
+                if xml_text.contains("<SaveSourceCode")
+                    && xml_text.contains(">true</SaveSourceCode>")
+                {
                     detail
                         .key_values
                         .push(("Guardar código".to_string(), cap[1].trim().to_string()));
@@ -287,7 +295,9 @@ fn parse_task_detail(xml_text: &str) -> TaskDetail {
             push_value(
                 &mut detail.key_values,
                 "Magic number",
-                RE_SAVETOFILES_MN.captures(xml_text).map(|c| c[1].to_string()),
+                RE_SAVETOFILES_MN
+                    .captures(xml_text)
+                    .map(|c| c[1].to_string()),
             );
             push_value(
                 &mut detail.key_values,
@@ -297,7 +307,9 @@ fn parse_task_detail(xml_text: &str) -> TaskDetail {
                     .map(|c| c[1].to_string()),
             );
             if let Some(cap) = RE_SAVETOFILES_INPUT.captures(xml_text) {
-                detail.key_values.push(("Databank entrada".to_string(), cap[2].to_string()));
+                detail
+                    .key_values
+                    .push(("Databank entrada".to_string(), cap[2].to_string()));
             }
         }
         "GoToTask" => {
@@ -411,7 +423,10 @@ fn extract_backtest_data(xml_text: &str, kvs: &mut Vec<(String, String)>) {
 
 /// Gestión de dinero: método activo, capital inicial y max drawdown.
 fn extract_money_management(xml_text: &str, kvs: &mut Vec<(String, String)>) {
-    if let Some(block) = RE_MONEY_MGMT_BLOCK.captures(xml_text).map(|c| c[1].to_string()) {
+    if let Some(block) = RE_MONEY_MGMT_BLOCK
+        .captures(xml_text)
+        .map(|c| c[1].to_string())
+    {
         if let Some(cap) = RE_MM_METHOD.captures(&block) {
             kvs.push(("Gestión de dinero".to_string(), cap[1].trim().to_string()));
         }
@@ -419,7 +434,9 @@ fn extract_money_management(xml_text: &str, kvs: &mut Vec<(String, String)>) {
     push_value(
         kvs,
         "Capital inicial",
-        RE_INITIAL_CAPITAL.captures(xml_text).map(|c| c[1].to_string()),
+        RE_INITIAL_CAPITAL
+            .captures(xml_text)
+            .map(|c| c[1].to_string()),
     );
     push_value(
         kvs,
@@ -438,7 +455,9 @@ fn extract_rankings(xml_text: &str, kvs: &mut Vec<(String, String)>) {
     push_value(
         kvs,
         "Máx. estrategias",
-        RE_MAX_STRATEGIES.captures(xml_text).map(|c| c[1].to_string()),
+        RE_MAX_STRATEGIES
+            .captures(xml_text)
+            .map(|c| c[1].to_string()),
     );
 }
 
@@ -482,7 +501,11 @@ fn extract_acceptance_criteria(xml_text: &str, kvs: &mut Vec<(String, String)>) 
 /// Broker e instrumentos declarados en `<Resources>`.
 fn extract_resources(xml_text: &str, kvs: &mut Vec<(String, String)>) {
     if let Some(cap) = RE_BROKER.captures(xml_text) {
-        let name = cap[1].trim().trim_matches('[').trim_matches(']').to_string();
+        let name = cap[1]
+            .trim()
+            .trim_matches('[')
+            .trim_matches(']')
+            .to_string();
         if !name.is_empty() {
             kvs.push(("Broker".to_string(), name));
         }
@@ -519,7 +542,9 @@ fn extract_build_specific(xml_text: &str, kvs: &mut Vec<(String, String)>) {
     );
     if let Some(cap) = RE_RULES_CHART.captures(xml_text) {
         let attrs = &cap[1];
-        if let (Some(minc), Some(maxc)) = (attr(attrs, "minConditions"), attr(attrs, "maxConditions")) {
+        if let (Some(minc), Some(maxc)) =
+            (attr(attrs, "minConditions"), attr(attrs, "maxConditions"))
+        {
             kvs.push(("Condiciones".to_string(), format!("{minc}–{maxc}")));
         }
         if let (Some(minp), Some(maxp)) = (attr(attrs, "minPeriod"), attr(attrs, "maxPeriod")) {
@@ -580,7 +605,10 @@ fn extract_optimize_specific(xml_text: &str, kvs: &mut Vec<(String, String)>) {
         }
     }
     for cap in RE_OPT_DATABANK.captures_iter(xml_text) {
-        kvs.push((format!("Databank {}", cap[1].to_lowercase()), cap[2].to_string()));
+        kvs.push((
+            format!("Databank {}", cap[1].to_lowercase()),
+            cap[2].to_string(),
+        ));
     }
 }
 
@@ -613,9 +641,8 @@ fn root_element(xml_text: &str) -> String {
 // rewrite_project_name
 // ---------------------------------------------------------------------------
 
-static RE_PROJECT_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(<Project\b[^>]*\bname=)"[^"]*""#).expect("valid regex")
-});
+static RE_PROJECT_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(<Project\b[^>]*\bname=)"[^"]*""#).expect("valid regex"));
 
 /// Reescribe el atributo `name="..."` del tag `<Project ...>` del ZIP y
 /// reconstruye el `.cfx` con el `config.xml` actualizado.
@@ -877,7 +904,10 @@ mod tests {
         assert_eq!(meta.sqx_version.as_deref(), Some("144.2938"));
         assert_eq!(meta.tasks.len(), 6);
         assert_eq!(meta.tasks[0].task_type, ProjectTaskType::Build);
-        assert_eq!(meta.tasks[0].title.as_deref(), Some("Build strategies - All"));
+        assert_eq!(
+            meta.tasks[0].title.as_deref(),
+            Some("Build strategies - All")
+        );
         assert!(meta.tasks[0].active);
         assert_eq!(meta.tasks[0].task_xml_file, "Build-Task3.xml");
         assert_eq!(meta.tasks[1].task_type, ProjectTaskType::Retest);
@@ -900,9 +930,15 @@ mod tests {
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
-        assert!(joined.iter().any(|s| s.starts_with("Directorio SQX=D:\\Trading\\Strategies\\4 - NASDAQ\\H4")));
-        assert!(joined.iter().any(|s| s == "Guardar código=Expert Advisor for MetaTrader5 (*.MQ5)"));
-        assert!(joined.iter().any(|s| s == "Databank entrada=Final Strategies"));
+        assert!(joined
+            .iter()
+            .any(|s| s.starts_with("Directorio SQX=D:\\Trading\\Strategies\\4 - NASDAQ\\H4")));
+        assert!(joined
+            .iter()
+            .any(|s| s == "Guardar código=Expert Advisor for MetaTrader5 (*.MQ5)"));
+        assert!(joined
+            .iter()
+            .any(|s| s == "Databank entrada=Final Strategies"));
     }
 
     #[test]
@@ -926,7 +962,10 @@ mod tests {
             .any(|(k, v)| k == "Gestión de dinero" && v == "FixedSize"));
         // Las notas vienen HTML-encoded en el XML y deben decodificarse a HTML real.
         let notes = detail.notes_html.unwrap_or_default();
-        assert!(notes.contains("<b>Breakout strategies setup</b>"), "notes: {notes}");
+        assert!(
+            notes.contains("<b>Breakout strategies setup</b>"),
+            "notes: {notes}"
+        );
         assert!(!notes.contains("&lt;"), "notes no decodificadas: {notes}");
     }
 
@@ -983,8 +1022,14 @@ mod tests {
         assert_eq!(find("Condiciones").as_deref(), Some("1–3"));
         assert_eq!(find("Período").as_deref(), Some("5–200"));
         assert_eq!(find("Bloques").as_deref(), Some("2 activos de 3"));
-        assert!(find("Categorías").as_deref().unwrap_or("").contains("signals"));
-        assert!(find("Categorías").as_deref().unwrap_or("").contains("exitTypes"));
+        assert!(find("Categorías")
+            .as_deref()
+            .unwrap_or("")
+            .contains("signals"));
+        assert!(find("Categorías")
+            .as_deref()
+            .unwrap_or("")
+            .contains("exitTypes"));
         // Recursos
         assert_eq!(find("Broker").as_deref(), Some("Exness"));
         let inst = find("Instrumentos").unwrap_or_default();
@@ -1002,7 +1047,10 @@ mod tests {
         assert_eq!(detail.task_type, "Retest");
         assert_eq!(find("Símbolo").as_deref(), Some("XAUUSD_exness · H4"));
         assert_eq!(find("Datos").as_deref(), Some("2012.01.19 → 2023.01.01"));
-        assert_eq!(find("Gestión de dinero").as_deref(), Some("RiskFixedBalancePct"));
+        assert_eq!(
+            find("Gestión de dinero").as_deref(),
+            Some("RiskFixedBalancePct")
+        );
         assert_eq!(find("Ranking").as_deref(), Some("ProfitFactor"));
         assert!(find("Cross-checks activos")
             .as_deref()
@@ -1035,9 +1083,12 @@ mod tests {
     #[test]
     fn rewrites_project_name() {
         let bytes = build_sample_cfx();
-        let out = CfxParserImpl.rewrite_project_name(&bytes, "Mi Proyecto COPY").unwrap();
+        let out = CfxParserImpl
+            .rewrite_project_name(&bytes, "Mi Proyecto COPY")
+            .unwrap();
         let config = CfxParserImpl.read_task_xmls(&out).unwrap();
-        assert!(config["config.xml"].contains("<Project name=\"Mi Proyecto COPY\" version=\"144.2938\">"));
+        assert!(config["config.xml"]
+            .contains("<Project name=\"Mi Proyecto COPY\" version=\"144.2938\">"));
     }
 
     /// Verifica la extracción contra un `.cfx` real de SQX (si existe en disco).
@@ -1067,11 +1118,17 @@ mod tests {
         let find = |label: &str| -> Option<String> {
             map.iter().find(|(k, _)| k == label).map(|(_, v)| v.clone())
         };
-        assert_eq!(find("Símbolo").as_deref(), Some("USATECHIDXUSD_exness · H4"));
+        assert_eq!(
+            find("Símbolo").as_deref(),
+            Some("USATECHIDXUSD_exness · H4")
+        );
         assert_eq!(find("Motor").as_deref(), Some("MetaTrader5 (hedged)"));
         assert_eq!(find("Broker").as_deref(), Some("Exness"));
         assert!(find("Bloques").as_deref().unwrap_or("").contains("de 536"));
-        assert!(find("Categorías").as_deref().unwrap_or("").contains("signals"));
+        assert!(find("Categorías")
+            .as_deref()
+            .unwrap_or("")
+            .contains("signals"));
         // Las notas del Build real deben decodificarse a HTML (`<b>...</b>`).
         if let Some(notes) = &detail.notes_html {
             assert!(
