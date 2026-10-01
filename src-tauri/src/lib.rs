@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use sqx_application::ports::{
-    CollectionRepository, CustomProjectFolderRepository, CustomProjectRepository,
-    DuplicateGroup, FolderWatcherPort, LibraryStats, SourceFolderRepository,
-    StrategyListItem, StrategyRepository, VirtualFolderRepository,
+    CollectionRepository, CustomProjectFolderRepository, CustomProjectRepository, DuplicateGroup,
+    FolderWatcherPort, LibraryStats, SourceFolderRepository, StrategyListItem, StrategyRepository,
+    VirtualFolderRepository,
 };
 use sqx_application::use_cases::{self, AutoTag, ScanSummary};
 use sqx_domain::collections::Collection;
@@ -19,10 +19,11 @@ use sqx_domain::strategy::StrategyStatus;
 use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
-    containing_folder, CfxParserImpl, NotifyFolderWatcher, Sha256Hasher, SqliteCollectionRepository,
-    SqliteCustomProjectFolderRepository, SqliteCustomProjectRepository, SqliteSourceFolderRepository,
-    SqliteStore, SqliteStrategyHistoryRepository, SqliteStrategyRepository, SqliteTagRepository,
-    SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
+    containing_folder, CfxParserImpl, NotifyFolderWatcher, Sha256Hasher,
+    SqliteCollectionRepository, SqliteCustomProjectFolderRepository, SqliteCustomProjectRepository,
+    SqliteSourceFolderRepository, SqliteStore, SqliteStrategyHistoryRepository,
+    SqliteStrategyRepository, SqliteTagRepository, SqliteVirtualFolderRepository, SqxParserImpl,
+    WindowsFileSystem,
 };
 use sqx_shared::Result;
 use tauri::{Emitter, Manager, State};
@@ -328,11 +329,7 @@ fn export_backup(dest_path: String) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Escanea una carpeta fuente por id (usado desde el hilo del watcher).
-fn scan_folder_internal(
-    app: &tauri::AppHandle,
-    store: &Arc<Mutex<SqliteStore>>,
-    folder_id: i64,
-) {
+fn scan_folder_internal(app: &tauri::AppHandle, store: &Arc<Mutex<SqliteStore>>, folder_id: i64) {
     let mut conn_guard = store.lock().unwrap();
     let folder = {
         let repo = SqliteSourceFolderRepository::new(conn_guard.conn());
@@ -357,7 +354,8 @@ fn scan_folder_internal(
             },
         );
     };
-    let summary = use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut on_progress);
+    let summary =
+        use_cases::scan_source_folder(&fs, &hasher, &parser, &mut repo, &folder, &mut on_progress);
     let auto_tags = match &summary {
         Ok(s) => s.auto_tags.clone(),
         Err(_) => Vec::new(),
@@ -519,10 +517,7 @@ async fn scan_all_custom_project_folders(
 
 /// Elimina una carpeta fuente de proyectos y los proyectos indexados de ella.
 #[tauri::command]
-fn remove_custom_project_folder(
-    state: State<'_, AppState>,
-    folder_id: i64,
-) -> Result<()> {
+fn remove_custom_project_folder(state: State<'_, AppState>, folder_id: i64) -> Result<()> {
     let mut store = state.store.lock().unwrap();
     let prefix = {
         let repo = SqliteCustomProjectFolderRepository::new(store.conn());
@@ -538,14 +533,13 @@ fn remove_custom_project_folder(
 
 /// Lista los proyectos con el nombre de su carpeta fuente.
 #[tauri::command]
-fn list_custom_projects(state: State<'_, AppState>) -> Result<Vec<sqx_application::ports::ProjectListItem>> {
+fn list_custom_projects(
+    state: State<'_, AppState>,
+) -> Result<Vec<sqx_application::ports::ProjectListItem>> {
     let mut store = state.store.lock().unwrap();
     let folder_names: std::collections::HashMap<i64, String> = {
         let repo = SqliteCustomProjectFolderRepository::new(store.conn());
-        repo.list()?
-            .into_iter()
-            .map(|f| (f.id, f.name))
-            .collect()
+        repo.list()?.into_iter().map(|f| (f.id, f.name)).collect()
     };
     let repo = SqliteCustomProjectRepository::new(store.conn());
     use_cases::list_custom_project_items(&repo, &folder_names)
@@ -565,7 +559,10 @@ fn get_custom_project_detail(
     let folder_name = match folder_id {
         Some(fid) => {
             let frepo = SqliteCustomProjectFolderRepository::new(store.conn());
-            frepo.get(fid)?.map(|f| f.name).unwrap_or_else(|| fid.to_string())
+            frepo
+                .get(fid)?
+                .map(|f| f.name)
+                .unwrap_or_else(|| fid.to_string())
         }
         None => project_id.to_string(),
     };
@@ -581,7 +578,11 @@ fn get_custom_project_detail(
 
 /// Guarda las notas libres del usuario sobre un proyecto.
 #[tauri::command]
-fn set_custom_project_notes(state: State<'_, AppState>, project_id: i64, notes: String) -> Result<()> {
+fn set_custom_project_notes(
+    state: State<'_, AppState>,
+    project_id: i64,
+    notes: String,
+) -> Result<()> {
     let mut store = state.store.lock().unwrap();
     {
         let mut repo = SqliteCustomProjectRepository::new(store.conn());
@@ -713,7 +714,12 @@ fn reveal_custom_project_file(file_path: String) -> Result<()> {
 }
 
 /// Registra un evento de historial para un proyecto (ignora errores).
-fn record_project_history(store: &mut SqliteStore, project_id: i64, action: &str, detail: Option<&str>) {
+fn record_project_history(
+    store: &mut SqliteStore,
+    project_id: i64,
+    action: &str,
+    detail: Option<&str>,
+) {
     let mut repo = SqliteCustomProjectRepository::new(store.conn());
     let _ = repo.add_history(project_id, action, detail);
 }
