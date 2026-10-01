@@ -58,6 +58,7 @@ impl ProjectTaskType {
 
 impl ProjectTaskType {
     /// Interpreta el valor de `type` del XML de config (desconocido -> `Other`).
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(raw: &str) -> ProjectTaskType {
         match raw {
             "Build" => ProjectTaskType::Build,
@@ -150,6 +151,7 @@ impl VersionSource {
 }
 
 impl VersionSource {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(raw: &str) -> VersionSource {
         match raw {
             "IMPORT" => VersionSource::Import,
