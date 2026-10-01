@@ -572,12 +572,28 @@ export function Sidebar({
     ? "ring-1 ring-inset ring-accent/50"
     : "";
 
-  const folderCounts = counts?.[0] ?? [];
-  const collectionCounts = counts?.[1] ?? [];
+  const folderCountsMap = useMemo(() => {
+    const map = new Map<number | null, number>();
+    const fCounts = counts?.[0] ?? [];
+    for (const c of fCounts) {
+      map.set(c.folder_id, c.count);
+    }
+    return map;
+  }, [counts]);
+
+  const collectionCountsMap = useMemo(() => {
+    const map = new Map<number, number>();
+    const cCounts = counts?.[1] ?? [];
+    for (const c of cCounts) {
+      map.set(c.collection_id, c.count);
+    }
+    return map;
+  }, [counts]);
+
   const countForFolder = (id: number | null) =>
-    folderCounts.find((c) => c.folder_id === id)?.count ?? 0;
+    folderCountsMap.get(id) ?? 0;
   const countForCollection = (id: number) =>
-    collectionCounts.find((c) => c.collection_id === id)?.count ?? 0;
+    collectionCountsMap.get(id) ?? 0;
 
   const renderNode = (node: TreeNode, depth: number) => (
     <div key={node.folder.id} className="space-y-0.5">
