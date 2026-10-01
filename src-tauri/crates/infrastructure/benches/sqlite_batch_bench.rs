@@ -5,13 +5,12 @@ use sqx_domain::strategy::StrategyStatus;
 fn run_baseline(conn: &mut Connection, ids: &[i64], status: StrategyStatus) {
     let tx = conn.transaction().unwrap();
     {
-        let mut stmt = tx.prepare("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id = ?3").unwrap();
+        let mut stmt = tx
+            .prepare("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id = ?3")
+            .unwrap();
         for id in ids {
-            stmt.execute(rusqlite::params![
-                status.as_str(),
-                123456789,
-                id
-            ]).unwrap();
+            stmt.execute(rusqlite::params![status.as_str(), 123456789, id])
+                .unwrap();
         }
     }
     tx.commit().unwrap();
@@ -58,12 +57,17 @@ fn run_optimized(conn: &mut Connection, ids: &[i64], status: StrategyStatus) {
 fn bench_set_status_batch(c: &mut Criterion) {
     let mut conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
-        "CREATE TABLE strategies (id INTEGER PRIMARY KEY, status TEXT, updated_at INTEGER);"
-    ).unwrap();
+        "CREATE TABLE strategies (id INTEGER PRIMARY KEY, status TEXT, updated_at INTEGER);",
+    )
+    .unwrap();
 
     let mut ids = vec![];
     for i in 0..1000 {
-        conn.execute("INSERT INTO strategies (id, status, updated_at) VALUES (?1, ?2, ?3)", rusqlite::params![i, "active", 0]).unwrap();
+        conn.execute(
+            "INSERT INTO strategies (id, status, updated_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![i, "active", 0],
+        )
+        .unwrap();
         ids.push(i);
     }
 

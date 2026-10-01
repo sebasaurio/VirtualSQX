@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::{
-    CustomProject, CustomProjectHistoryEntry, CustomProjectFolder, ParsedDatabank, ParsedTask,
+    CustomProject, CustomProjectFolder, CustomProjectHistoryEntry, ParsedDatabank, ParsedTask,
     ProjectDatabank, ProjectMetadata, ProjectTask, ProjectVersion, VersionSource,
 };
 use sqx_domain::source_folder::SourceFolder;
@@ -315,4 +315,3 @@ pub trait CfxParser {
     /// Reescribe el atributo `name` del primer `<Project ...>` del ZIP.
     fn rewrite_project_name(&self, bytes: &[u8], new_name: &str) -> Option<Vec<u8>>;
 }
-

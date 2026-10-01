@@ -136,10 +136,7 @@ mod tests {
 
     #[test]
     fn containing_folder_matches_by_prefix() {
-        let folders = vec![
-            (1, PathBuf::from("/SQX")),
-            (2, PathBuf::from("/Other")),
-        ];
+        let folders = vec![(1, PathBuf::from("/SQX")), (2, PathBuf::from("/Other"))];
         assert_eq!(
             containing_folder(Path::new("/SQX/sub/a.sqx"), &folders),
             Some(1)
