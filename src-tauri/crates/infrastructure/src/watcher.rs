@@ -141,11 +141,11 @@ mod tests {
             (2, PathBuf::from("C:\\Other")),
         ];
         assert_eq!(
-            containing_folder(Path::new("C:\\SQX\\sub\\a.sqx"), &folders),
+            containing_folder(PathBuf::from("C:\\SQX").join("sub").join("a.sqx").as_path(), &folders),
             Some(1)
         );
         assert_eq!(
-            containing_folder(Path::new("C:\\Other\\b.sqx"), &folders),
+            containing_folder(PathBuf::from("C:\\Other").join("b.sqx").as_path(), &folders),
             Some(2)
         );
         assert_eq!(
