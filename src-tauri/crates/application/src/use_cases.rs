@@ -1398,7 +1398,7 @@ mod tests {
                     tags: self.tags_of(&s.id),
                 })
                 .collect();
-            all.sort_by(|a, b| b.strategy.last_seen_at.cmp(&a.strategy.last_seen_at));
+            all.sort_by_key(|a| std::cmp::Reverse(a.strategy.last_seen_at));
             all.truncate(limit.max(0) as usize);
             Ok(all)
         }
