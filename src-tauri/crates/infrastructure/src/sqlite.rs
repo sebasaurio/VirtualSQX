@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionCount, CollectionRepository, CustomProjectFolderRepository,
-    CustomProjectRepository, DuplicateGroup, FolderCount, LibraryFacets, LibraryStats,
-    SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
-    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+    CollectionCount, CollectionRepository, CustomProjectFolderRepository, CustomProjectRepository,
+    DuplicateGroup, FolderCount, LibraryFacets, LibraryStats, SourceFolderRepository, StatusCount,
+    StrategyHistoryEntry, StrategyHistoryRepository, StrategyListItem, StrategyRepository,
+    TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::{
@@ -1136,9 +1136,7 @@ impl<'a> SqliteCustomProjectFolderRepository<'a> {
     }
 }
 
-fn row_to_custom_project_folder(
-    row: &rusqlite::Row<'_>,
-) -> rusqlite::Result<CustomProjectFolder> {
+fn row_to_custom_project_folder(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomProjectFolder> {
     Ok(CustomProjectFolder {
         id: row.get(0)?,
         path: row.get(1)?,
@@ -1166,10 +1164,10 @@ impl CustomProjectFolderRepository for SqliteCustomProjectFolderRepository<'_> {
     }
 
     fn list(&self) -> Result<Vec<CustomProjectFolder>> {
-        let mut stmt =
-            self.conn
-                .prepare("SELECT id, path, name, recursive, enabled, last_scan_at \
-                          FROM custom_project_folders ORDER BY id")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path, name, recursive, enabled, last_scan_at \
+                          FROM custom_project_folders ORDER BY id",
+        )?;
         let rows = stmt.query_map([], row_to_custom_project_folder)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -1495,7 +1493,15 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         self.conn.execute(
             "INSERT INTO custom_project_versions (project_id, version_no, file_hash, size_bytes, \
              source, created_at, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![project_id, next_no, hash, size_bytes, source.as_str(), now, data],
+            rusqlite::params![
+                project_id,
+                next_no,
+                hash,
+                size_bytes,
+                source.as_str(),
+                now,
+                data
+            ],
         )?;
         let id = self.conn.last_insert_rowid();
         Ok(ProjectVersion {
@@ -1567,8 +1573,7 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
-        let mut map: std::collections::HashMap<i64, Vec<String>> =
-            std::collections::HashMap::new();
+        let mut map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
         for row in rows {
             let (project_id, name) = row?;
             map.entry(project_id).or_default().push(name);
@@ -2228,7 +2233,10 @@ mod tests {
         {
             let repo = SqliteCustomProjectRepository::new(store.conn());
             assert_eq!(repo.list_tasks(project).unwrap().len(), 1);
-            assert_eq!(repo.list_tasks(project).unwrap()[0].task_type, ProjectTaskType::Build);
+            assert_eq!(
+                repo.list_tasks(project).unwrap()[0].task_type,
+                ProjectTaskType::Build
+            );
             assert_eq!(repo.list_databanks(project).unwrap().len(), 1);
             assert_eq!(repo.list_versions(project).unwrap().len(), 2);
         }
@@ -2246,7 +2254,6 @@ mod tests {
             let p = SqliteCustomProjectRepository::new(store.conn());
             assert!(p.get(project).unwrap().unwrap().is_favorite);
 
-
             let mut tag_repo = SqliteTagRepository::new(store.conn());
             add_custom_project_tag(&mut tag_repo, project, "grid").unwrap();
             add_custom_project_tag(&mut tag_repo, project, "grid").unwrap(); // idempotente
@@ -2258,7 +2265,6 @@ mod tests {
                 vec!["grid", "scalping"]
             );
 
-
             let names = SqliteCustomProjectRepository::new(store.conn())
                 .tag_names_for_projects()
                 .unwrap();
@@ -2267,7 +2273,6 @@ mod tests {
             let mut repo = SqliteCustomProjectRepository::new(store.conn());
             repo.set_favorite(project, false).unwrap();
             assert!(!repo.get(project).unwrap().unwrap().is_favorite);
-
 
             let mut tag_repo = SqliteTagRepository::new(store.conn());
             tag_repo
