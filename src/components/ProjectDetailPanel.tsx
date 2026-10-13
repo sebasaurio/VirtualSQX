@@ -446,7 +446,7 @@ export function ProjectDetailPanel({
 
   if (detailQuery.isLoading) {
     return (
-      <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-surface">
+      <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-surface max-[1100px]:w-80">
         <div className="p-4 text-sm text-muted">Cargando proyecto…</div>
       </aside>
     );
@@ -454,7 +454,7 @@ export function ProjectDetailPanel({
 
   if (!project) {
     return (
-      <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-surface">
+      <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-surface max-[1100px]:w-80">
         <div className="flex items-center justify-between p-4">
           <span className="text-sm text-muted">Proyecto no encontrado</span>
           <button className="rounded p-1 text-muted hover:text-foreground" onClick={onClose}>
@@ -472,7 +472,7 @@ export function ProjectDetailPanel({
   };
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-surface">
+    <aside className="flex w-96 shrink-0 flex-col border-l border-border bg-surface max-[1100px]:w-80">
       <header className="flex items-start gap-2 border-b border-border p-4">
         <Boxes className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
@@ -576,6 +576,11 @@ export function ProjectDetailPanel({
                 </button>
               </div>
             </div>
+            {detail?.task_detail_error && (
+              <p role="alert" className="mb-2 rounded-md border border-amber-400/30 bg-amber-400/10 p-2 text-xs text-amber-200">
+                {detail.task_detail_error}
+              </p>
+            )}
             {detail && detail.tasks.length > 0 ? (
               <div className="space-y-1.5">
                 {detail.tasks.map((task) => {

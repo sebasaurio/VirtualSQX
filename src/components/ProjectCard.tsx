@@ -39,14 +39,20 @@ export function ProjectCard({
   };
 
   return (
-    <div
-      onClick={() => onOpen(project.id)}
-      className="group flex cursor-pointer flex-col gap-2 rounded-lg border border-border bg-surface p-3 transition hover:border-accent/50 hover:bg-surface-2/60"
+    <article
+      className="group flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 transition hover:border-accent/50 hover:bg-surface-2/60"
     >
       <div className="flex items-start gap-2">
         <Boxes className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-foreground">{project.display_name}</div>
+          <button
+            type="button"
+            onClick={() => onOpen(project.id)}
+            aria-label={`Abrir detalle de ${project.display_name}`}
+            className="block max-w-full truncate text-left text-sm font-medium text-foreground hover:text-accent focus-visible:rounded-sm"
+          >
+            {project.display_name}
+          </button>
           <div className="truncate text-xs text-muted" title={project.file_name}>
             {project.file_name}
           </div>
@@ -55,6 +61,8 @@ export function ProjectCard({
           className={`shrink-0 rounded p-1 transition ${
             project.is_favorite ? "text-yellow-400" : "text-muted/40 hover:text-yellow-400"
           }`}
+          aria-label={project.is_favorite ? "Quitar de favoritos" : "Marcar como favorito"}
+          aria-pressed={project.is_favorite}
           title={project.is_favorite ? "Quitar de favoritos" : "Marcar como favorito"}
           onClick={(e) => {
             e.stopPropagation();
@@ -83,8 +91,9 @@ export function ProjectCard({
             >
               #{tag}
               <button
-                className="hidden text-muted/60 hover:text-red-400 group-hover/tag:inline"
+                className="inline-flex min-h-6 min-w-6 items-center justify-center text-muted/60 hover:text-red-400"
                 title={`Quitar tag ${tag}`}
+                aria-label={`Quitar tag ${tag}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRemoveTag(project.id, tag);
@@ -99,6 +108,7 @@ export function ProjectCard({
       <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
         <button
           className="rounded p-1 text-muted transition hover:text-accent"
+          aria-label="Abrir detalle del proyecto"
           title="Abrir detalle"
           onClick={(e) => {
             e.stopPropagation();
@@ -109,6 +119,7 @@ export function ProjectCard({
         </button>
         <button
           className="rounded p-1 text-muted transition hover:text-accent"
+          aria-label="Duplicar proyecto"
           title="Duplicar proyecto"
           onClick={(e) => {
             e.stopPropagation();
@@ -119,6 +130,7 @@ export function ProjectCard({
         </button>
         <button
           className="rounded p-1 text-muted transition hover:text-accent"
+          aria-label="Abrir proyecto en SQX"
           title="Abrir en SQX"
           onClick={(e) => {
             e.stopPropagation();
@@ -129,6 +141,7 @@ export function ProjectCard({
         </button>
         <button
           className="rounded p-1 text-muted transition hover:text-accent"
+          aria-label="Mostrar proyecto en el Explorador"
           title="Mostrar en el Explorador"
           onClick={(e) => {
             e.stopPropagation();
@@ -160,6 +173,6 @@ export function ProjectCard({
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
-    </div>
+    </article>
   );
 }

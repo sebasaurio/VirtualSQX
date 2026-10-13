@@ -13,8 +13,15 @@ use std::io::{Cursor, Read};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::Reader;
+use quick_xml::XmlVersion;
 use sqx_application::ports::{CfxParser, TaskDetail};
 use sqx_domain::custom_project::{ParsedDatabank, ParsedTask, ProjectMetadata, ProjectTaskType};
+
+const MAX_CONFIG_XML_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TASK_XML_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_PROJECT_XML_BYTES: usize = 32 * 1024 * 1024;
 
 /// Implementación del parser de `.cfx` basada en el formato real de SQX.
 #[derive(Debug, Default)]
@@ -23,7 +30,7 @@ pub struct CfxParserImpl;
 impl CfxParser for CfxParserImpl {
     fn parse(&self, bytes: &[u8]) -> Option<ProjectMetadata> {
         let config = read_zip_entry(bytes, "config.xml")?;
-        Some(parse_config(&config))
+        parse_config(&config)
     }
 
     fn parse_task_detail(&self, xml_text: &str) -> TaskDetail {
@@ -46,9 +53,15 @@ impl CfxParser for CfxParserImpl {
 /// Lee el contenido de una entrada concreta del ZIP (UTF-8).
 fn read_zip_entry(bytes: &[u8], name: &str) -> Option<String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
-    let mut entry = zip.by_name(name).ok()?;
+    let entry = zip.by_name(name).ok()?;
+    if entry.size() > MAX_CONFIG_XML_BYTES {
+        return None;
+    }
     let mut buf = String::new();
-    entry.read_to_string(&mut buf).ok()?;
+    entry.take(MAX_CONFIG_XML_BYTES + 1).read_to_string(&mut buf).ok()?;
+    if buf.len() as u64 > MAX_CONFIG_XML_BYTES {
+        return None;
+    }
     Some(buf)
 }
 
@@ -56,11 +69,28 @@ fn read_zip_entry(bytes: &[u8], name: &str) -> Option<String> {
 fn read_zip_entries(bytes: &[u8]) -> Option<HashMap<String, String>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let mut map = HashMap::new();
+    let mut total_xml_bytes = 0usize;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).ok()?;
+        let entry = zip.by_index(i).ok()?;
         let name = entry.name().to_string();
+        if !name.to_ascii_lowercase().ends_with(".xml") {
+            continue;
+        }
+        if entry.size() > MAX_TASK_XML_BYTES {
+            return None;
+        }
         let mut buf = String::new();
-        entry.read_to_string(&mut buf).ok()?;
+        entry
+            .take(MAX_TASK_XML_BYTES + 1)
+            .read_to_string(&mut buf)
+            .ok()?;
+        if buf.len() as u64 > MAX_TASK_XML_BYTES {
+            return None;
+        }
+        total_xml_bytes = total_xml_bytes.checked_add(buf.len())?;
+        if total_xml_bytes > MAX_PROJECT_XML_BYTES {
+            return None;
+        }
         map.insert(name, buf);
     }
     Some(map)
@@ -69,13 +99,6 @@ fn read_zip_entries(bytes: &[u8]) -> Option<HashMap<String, String>> {
 // ---------------------------------------------------------------------------
 // config.xml -> ProjectMetadata
 // ---------------------------------------------------------------------------
-
-static RE_PROJECT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<Project\b([^>]*)>"#).expect("valid regex"));
-static RE_TASK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<Task\b([^>]*?)/?>"#).expect("valid regex"));
-static RE_DATABANK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<Databank\b([^>]*?)/?>"#).expect("valid regex"));
 
 /// Extrae un atributo `key="value"` de una cadena de atributos XML.
 fn attr(attrs: &str, key: &str) -> Option<String> {
@@ -86,55 +109,81 @@ fn attr(attrs: &str, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn parse_config(config: &str) -> ProjectMetadata {
-    let project_attrs = RE_PROJECT
-        .captures(config)
-        .map(|c| c[1].to_string())
-        .unwrap_or_default();
-
-    let display_name = attr(&project_attrs, "name").unwrap_or_default();
-    let sqx_version = attr(&project_attrs, "version");
-
+fn parse_config(config: &str) -> Option<ProjectMetadata> {
+    let mut reader = Reader::from_str(config);
+    reader.config_mut().trim_text(true);
+    let mut display_name = None;
+    let mut sqx_version = None;
     let mut tasks = Vec::new();
-    for (pos, cap) in RE_TASK.captures_iter(config).enumerate() {
-        let attrs = cap[1].to_string();
-        let task_type = ProjectTaskType::from_raw_str(&attr(&attrs, "type").unwrap_or_default());
-        let name = attr(&attrs, "name").unwrap_or_default();
-        let task_xml_file = attr(&attrs, "taskXMLFile").unwrap_or_default();
-        if name.is_empty() && task_type == ProjectTaskType::Other {
-            continue;
+    let mut databanks = Vec::new();
+    loop {
+        let event = reader.read_event().ok()?;
+        let element = match event {
+            Event::Start(ref element) | Event::Empty(ref element) => element,
+            Event::Eof => break,
+            _ => continue,
+        };
+        let name = element.local_name();
+        let name = std::str::from_utf8(name.as_ref()).ok()?;
+        let attrs = parse_xml_attrs(&reader, element)?;
+
+        match name {
+            "Project" if display_name.is_none() => {
+                display_name = attrs.get("name").cloned();
+                sqx_version = attrs.get("version").cloned();
+            }
+            "Task" => {
+                let task_type = ProjectTaskType::from_raw_str(
+                    attrs.get("type").map(String::as_str).unwrap_or_default(),
+                );
+                let task_name = attrs.get("name").cloned().unwrap_or_default();
+                let task_xml_file = attrs.get("taskXMLFile").cloned().unwrap_or_default();
+                if !task_name.is_empty() || task_type != ProjectTaskType::Other {
+                    tasks.push(ParsedTask {
+                        position: tasks.len() as i64,
+                        task_type,
+                        name: task_name,
+                        title: attrs.get("title").cloned(),
+                        active: attrs.get("active").is_some_and(|value| value.eq_ignore_ascii_case("true")),
+                        sample_name: attrs.get("sampleName").cloned(),
+                        task_xml_file,
+                    });
+                }
+            }
+            "Databank" => databanks.push(ParsedDatabank {
+                position: databanks.len() as i64,
+                name: attrs.get("name").cloned().unwrap_or_default(),
+                view: attrs.get("view").cloned(),
+                sync_type: attrs.get("syncType").cloned(),
+            }),
+            _ => {}
         }
-        tasks.push(ParsedTask {
-            position: pos as i64,
-            task_type,
-            name,
-            title: attr(&attrs, "title"),
-            active: attr(&attrs, "active").as_deref() == Some("true"),
-            sample_name: attr(&attrs, "sampleName"),
-            task_xml_file,
-        });
     }
 
-    let databanks = RE_DATABANK
-        .captures_iter(config)
-        .enumerate()
-        .map(|(pos, cap)| {
-            let attrs = cap[1].to_string();
-            ParsedDatabank {
-                position: pos as i64,
-                name: attr(&attrs, "name").unwrap_or_default(),
-                view: attr(&attrs, "view"),
-                sync_type: attr(&attrs, "syncType"),
-            }
-        })
-        .collect();
-
-    ProjectMetadata {
-        display_name,
+    Some(ProjectMetadata {
+        display_name: display_name.unwrap_or_default(),
         sqx_version,
         tasks,
         databanks,
-    }
+    })
+}
+
+fn parse_xml_attrs(
+    reader: &Reader<&[u8]>,
+    element: &BytesStart<'_>,
+) -> Option<HashMap<String, String>> {
+    element
+        .attributes()
+        .map(|attribute| {
+            let attribute = attribute.ok()?;
+            let key = std::str::from_utf8(attribute.key.as_ref()).ok()?.to_string();
+            let value = attribute
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
+                .ok()?
+                .into_owned();
+            Some((key, value))
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -918,6 +967,26 @@ mod tests {
         assert_eq!(meta.tasks[5].task_type, ProjectTaskType::Optimize);
         assert_eq!(meta.databanks.len(), 2);
         assert_eq!(meta.databanks[1].name, "Final Strategies");
+    }
+
+    #[test]
+    fn config_parser_accepts_attribute_order_and_decodes_entities() {
+        let xml = r#"<Project version="144.1" name="DAX &amp; NASDAQ">
+          <Tasks><Task taskXMLFile="Build.xml" active="true" name="Build" type="Build" /></Tasks>
+          <Databanks><Databank syncType="Manual" name="Results" view="Default" /></Databanks>
+        </Project>"#;
+        let meta = parse_config(xml).expect("well-formed XML");
+
+        assert_eq!(meta.display_name, "DAX & NASDAQ");
+        assert_eq!(meta.sqx_version.as_deref(), Some("144.1"));
+        assert_eq!(meta.tasks[0].task_xml_file, "Build.xml");
+        assert!(meta.tasks[0].active);
+        assert_eq!(meta.databanks[0].name, "Results");
+    }
+
+    #[test]
+    fn config_parser_rejects_malformed_xml() {
+        assert!(parse_config("<Project><Task></Project>").is_none());
     }
 
     #[test]

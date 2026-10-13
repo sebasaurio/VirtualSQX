@@ -71,11 +71,14 @@ fn walk_files(root: &Path, recursive: bool, extensions: &[&str]) -> Result<Vec<P
     }
 
     let mut files = Vec::new();
-    for entry in walker
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-    {
+    for entry in walker {
+        let entry = entry.map_err(|error| {
+            let path = error.path().unwrap_or(root);
+            Error::Message(format!("scan {}: {error}", path.display()))
+        })?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
         let ext = entry
             .path()
             .extension()

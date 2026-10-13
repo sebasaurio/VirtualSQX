@@ -5,6 +5,7 @@ import type {
   Collection,
   CollectionCount,
   CustomProject,
+  CustomProjectCounts,
   CustomProjectDetail,
   CustomProjectFolder,
   DuplicateGroup,
@@ -247,6 +248,8 @@ export const api = {
     call<void>("remove_custom_project_folder", { folderId }),
 
   listCustomProjects: () => call<ProjectListItem[]>("list_custom_projects"),
+
+  customProjectCounts: () => call<CustomProjectCounts>("custom_project_counts"),
 
   getCustomProjectDetail: (projectId: number) =>
     call<CustomProjectDetail | null>("get_custom_project_detail", { projectId }),

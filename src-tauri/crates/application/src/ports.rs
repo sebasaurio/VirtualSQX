@@ -43,6 +43,27 @@ pub trait StrategyRepository {
         status: Option<StrategyStatus>,
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>>;
+    /// Lista estrategias con filtros de faceta. Los adaptadores pueden aplicar
+    /// estos filtros en la consulta para evitar cargar filas que se descartarán.
+    fn list_with_folder_facets(
+        &self,
+        folder_id: Option<i64>,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+        instrument: Option<&str>,
+        broker: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>> {
+        let mut items = self.list_with_folder(folder_id, status, search)?;
+        if let Some(instrument) = instrument.filter(|value| !value.is_empty()) {
+            items.retain(|item| item.strategy.instrument.as_deref()
+                .is_some_and(|value| value.eq_ignore_ascii_case(instrument)));
+        }
+        if let Some(broker) = broker.filter(|value| !value.is_empty()) {
+            items.retain(|item| item.strategy.broker.as_deref()
+                .is_some_and(|value| value.eq_ignore_ascii_case(broker)));
+        }
+        Ok(items)
+    }
     /// Lista estrategias (con su carpeta virtual) que pertenecen a una colección.
     fn list_in_collection(
         &self,
@@ -240,6 +261,13 @@ pub trait CustomProjectRepository {
     fn insert(&mut self, project: &CustomProject) -> Result<i64>;
     fn get(&self, id: i64) -> Result<Option<CustomProject>>;
     fn list(&self) -> Result<Vec<CustomProject>>;
+    fn counts(&self) -> Result<CustomProjectCounts> {
+        let projects = self.list()?;
+        Ok(CustomProjectCounts {
+            total: projects.len() as i64,
+            favorites: projects.iter().filter(|project| project.is_favorite).count() as i64,
+        })
+    }
     fn list_by_folder(&self, folder_id: i64) -> Result<Vec<CustomProject>>;
     fn remove(&mut self, id: i64) -> Result<()>;
     fn remove_by_path_prefix(&mut self, prefix: &str) -> Result<()>;
@@ -270,6 +298,12 @@ pub trait CustomProjectRepository {
     fn set_favorite(&mut self, id: i64, favorite: bool) -> Result<()>;
     /// Nombres de tags por proyecto (para el listado, vía JOIN).
     fn tag_names_for_projects(&self) -> Result<std::collections::HashMap<i64, Vec<String>>>;
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub struct CustomProjectCounts {
+    pub total: i64,
+    pub favorites: i64,
 }
 
 /// Proyecto con el nombre de su carpeta fuente y tags (DTO para la UI).
@@ -303,6 +337,8 @@ pub struct CustomProjectDetail {
     pub versions: Vec<ProjectVersion>,
     /// Configuración clave de cada tarea (cargada desde el `.cfx` en disco).
     pub task_details: Vec<TaskDetail>,
+    /// Motivo por el que no se pudieron extraer detalles del archivo actual.
+    pub task_detail_error: Option<String>,
 }
 
 /// Parser de metadatos de un proyecto `.cfx` (ZIP binario).

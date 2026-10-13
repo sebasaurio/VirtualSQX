@@ -13,8 +13,9 @@ export const SearchBar = forwardRef<HTMLInputElement>(function SearchBar(_, ref)
         ref={ref}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
+        aria-label="Buscar estrategias y proyectos"
         placeholder="Buscar por nombre, símbolo, timeframe...  (Ctrl+F)"
-        className="w-80 rounded-md border border-border bg-surface-2 py-1.5 pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted focus:border-accent"
+        className="w-full rounded-md border border-border bg-surface-2 py-1.5 pl-9 pr-3 text-sm text-foreground outline-none placeholder:text-muted focus:border-accent"
       />
     </div>
   );

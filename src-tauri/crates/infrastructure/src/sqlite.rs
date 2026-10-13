@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionCount, CollectionRepository, CustomProjectFolderRepository, CustomProjectRepository,
-    DuplicateGroup, FolderCount, LibraryFacets, LibraryStats, SourceFolderRepository, StatusCount,
-    StrategyHistoryEntry, StrategyHistoryRepository, StrategyListItem, StrategyRepository,
-    TagRepository, VirtualFolderRepository,
+    CollectionCount, CollectionRepository, CustomProjectFolderRepository,
+    CustomProjectCounts, CustomProjectRepository, DuplicateGroup, FolderCount, LibraryFacets,
+    LibraryStats,
+    SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
+    StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::{
@@ -227,6 +228,55 @@ impl<'a> SqliteStrategyRepository<'a> {
     pub fn new(conn: &'a mut Connection) -> Self {
         Self { conn }
     }
+
+    fn list_with_folder_filters(
+        &self,
+        folder_id: Option<i64>,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+        instrument: Option<&str>,
+        broker: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>> {
+        let mut sql = String::from(
+            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
+             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
+             FROM strategies s \
+             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
+             WHERE 1=1",
+        );
+        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+        match folder_id {
+            Some(id) => {
+                sql.push_str(" AND EXISTS (SELECT 1 FROM strategy_folders sf2 WHERE sf2.strategy_id = s.id AND sf2.folder_id = ?)");
+                params.push(Box::new(id));
+            }
+            None => sql.push_str(
+                " AND NOT EXISTS (SELECT 1 FROM strategy_folders sf2 WHERE sf2.strategy_id = s.id)",
+            ),
+        }
+        if let Some(status) = status {
+            sql.push_str(" AND s.status = ?");
+            params.push(Box::new(status.as_str().to_string()));
+        }
+        if let Some(search) = search.filter(|value| !value.trim().is_empty()) {
+            push_search_clause(&mut sql, &mut params, "s.", search);
+        }
+        if let Some(instrument) = instrument.filter(|value| !value.is_empty()) {
+            sql.push_str(" AND LOWER(s.instrument) = LOWER(?)");
+            params.push(Box::new(instrument.to_string()));
+        }
+        if let Some(broker) = broker.filter(|value| !value.is_empty()) {
+            sql.push_str(" AND LOWER(s.broker) = LOWER(?)");
+            params.push(Box::new(broker.to_string()));
+        }
+        sql.push_str(" ORDER BY s.last_seen_at DESC, s.id DESC");
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
 }
 
 impl StrategyRepository for SqliteStrategyRepository<'_> {
@@ -337,41 +387,18 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         status: Option<StrategyStatus>,
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
-        let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
-             (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
-             FROM strategies s \
-             LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
-             WHERE 1=1",
-        );
-        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        self.list_with_folder_filters(folder_id, status, search, None, None)
+    }
 
-        match folder_id {
-            Some(fid) => {
-                sql.push_str(" AND EXISTS (SELECT 1 FROM strategy_folders sf2 WHERE sf2.strategy_id = s.id AND sf2.folder_id = ?)");
-                params.push(Box::new(fid));
-            }
-            None => {
-                sql.push_str(
-                    " AND NOT EXISTS (SELECT 1 FROM strategy_folders sf2 WHERE sf2.strategy_id = s.id)",
-                );
-            }
-        }
-        if let Some(st) = status {
-            sql.push_str(" AND s.status = ?");
-            params.push(Box::new(st.as_str().to_string()));
-        }
-        if let Some(q) = search {
-            if !q.trim().is_empty() {
-                push_search_clause(&mut sql, &mut params, "s.", q);
-            }
-        }
-        sql.push_str(" ORDER BY s.last_seen_at DESC");
-
-        let mut stmt = self.conn.prepare(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let rows = stmt.query_map(param_refs.as_slice(), row_to_strategy_item)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    fn list_with_folder_facets(
+        &self,
+        folder_id: Option<i64>,
+        status: Option<StrategyStatus>,
+        search: Option<&str>,
+        instrument: Option<&str>,
+        broker: Option<&str>,
+    ) -> Result<Vec<StrategyListItem>> {
+        self.list_with_folder_filters(folder_id, status, search, instrument, broker)
     }
 
     fn set_folder(&mut self, strategy_id: i64, folder_id: Option<i64>) -> Result<()> {
@@ -1330,6 +1357,21 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
         )?;
         let rows = stmt.query_map([], row_to_custom_project)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn counts(&self) -> Result<CustomProjectCounts> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(is_favorite), 0) FROM custom_projects",
+                [],
+                |row| {
+                    Ok(CustomProjectCounts {
+                        total: row.get(0)?,
+                        favorites: row.get(1)?,
+                    })
+                },
+            )
+            .map_err(Into::into)
     }
 
     fn list_by_folder(&self, folder_id: i64) -> Result<Vec<CustomProject>> {

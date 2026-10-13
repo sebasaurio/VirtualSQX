@@ -20,40 +20,54 @@ pub struct SqxParserImpl;
 
 impl SqxParser for SqxParserImpl {
     fn parse(&self, bytes: &[u8]) -> Option<StrategyMetadata> {
-        let text = read_strategy_text(bytes);
+        let text = read_strategy_text(bytes)?;
         Some(parse_metadata(&text))
     }
 }
 
 /// Extrae el texto XML útil (settings + lastSettings + portfolio) de los bytes del archivo.
 /// Si es un ZIP, lee las entradas correspondientes; si no, lo trata como texto.
-fn read_strategy_text(bytes: &[u8]) -> String {
+fn read_strategy_text(bytes: &[u8]) -> Option<String> {
     if let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) {
         let mut settings = String::new();
         let mut last_settings = String::new();
         let mut portfolio = String::new();
+        let mut total_xml_bytes = 0usize;
 
         for entry_name in ["settings.xml", "lastSettings.xml", "strategy_Portfolio.xml"] {
             if let Ok(mut entry) = zip.by_name(entry_name) {
+                if entry.size() > MAX_SQX_XML_ENTRY_BYTES {
+                    return None;
+                }
                 let mut buf = String::new();
-                if entry.read_to_string(&mut buf).is_ok() {
-                    if settings.is_empty() && entry_name.starts_with("settings") {
-                        settings = buf;
-                    } else if last_settings.is_empty() && entry_name == "lastSettings.xml" {
-                        last_settings = buf;
-                    } else if portfolio.is_empty() {
-                        portfolio = buf;
-                    }
+                entry
+                    .by_ref()
+                    .take(MAX_SQX_XML_ENTRY_BYTES + 1)
+                    .read_to_string(&mut buf)
+                    .ok()?;
+                if buf.len() as u64 > MAX_SQX_XML_ENTRY_BYTES {
+                    return None;
+                }
+                total_xml_bytes = total_xml_bytes.checked_add(buf.len())?;
+                if total_xml_bytes > MAX_SQX_XML_TOTAL_BYTES {
+                    return None;
+                }
+                if entry_name.starts_with("settings") {
+                    settings = buf;
+                } else if entry_name == "lastSettings.xml" {
+                    last_settings = buf;
+                } else {
+                    portfolio = buf;
                 }
             }
         }
 
         if settings.is_empty() && portfolio.is_empty() {
-            return String::from_utf8_lossy(bytes).to_string();
+            return Some(String::from_utf8_lossy(bytes).to_string());
         }
-        format!("{settings}\n{last_settings}\n{portfolio}")
+        Some(format!("{settings}\n{last_settings}\n{portfolio}"))
     } else {
-        String::from_utf8_lossy(bytes).to_string()
+        Some(String::from_utf8_lossy(bytes).to_string())
     }
 }
 
@@ -154,6 +168,9 @@ static RE_SLPT_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_ITEM_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<Item\b[^>]*\bkey="([^"]+)""#).expect("valid regex"));
+
+const MAX_SQX_XML_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_SQX_XML_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 /// Nombre legible del instrumento (`uSymbolName` del `lastSettings.xml`).
 /// El atributo solo existe en la definición del símbolo, así que se busca

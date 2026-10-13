@@ -129,61 +129,63 @@ function VirtualFolderRow({
     <div
       ref={setNodeRef}
       style={{ paddingLeft: `${8 + depth * 14}px` }}
-      onClick={onSelect}
-      className={`group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-sm transition ${
+      className={`group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm transition ${
         selected
           ? "bg-surface-2 font-medium text-accent"
           : isOver
-            ? "bg-surface-2/80 text-foreground ring-1 ring-inset ring-accent/50"
-            : "text-foreground/80 hover:bg-surface-2"
+            ? "bg-surface-2/80 text-foreground"
+            : "text-foreground/80"
       }`}
     >
-      <FolderIcon className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-accent" : "text-muted"}`} />
-      <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-      <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
-        {count}
-      </span>
-      <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={selected ? "page" : undefined}
+        className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition focus-visible:outline-offset-0 ${
+          isOver ? "ring-1 ring-inset ring-accent/60" : "hover:bg-surface-2"
+        }`}
+      >
+        <FolderIcon className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-accent" : "text-muted"}`} />
+        <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+          {count}
+        </span>
+      </button>
+      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-[700px]:opacity-100">
         <button
-          className="rounded p-0.5 text-muted transition hover:text-accent"
+          className="rounded p-1.5 text-muted transition hover:text-accent"
+          aria-label={`Subir carpeta ${folder.name}`}
           title="Subir"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMove(-1);
-          }}
+          onClick={() => onMove(-1)}
         >
-          <ChevronUp className="h-3 w-3" />
+          <ChevronUp className="h-3.5 w-3.5" />
         </button>
         <button
-          className="rounded p-0.5 text-muted transition hover:text-accent"
+          className="rounded p-1.5 text-muted transition hover:text-accent"
+          aria-label={`Bajar carpeta ${folder.name}`}
           title="Bajar"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMove(1);
-          }}
+          onClick={() => onMove(1)}
         >
-          <ChevronDown className="h-3 w-3" />
+          <ChevronDown className="h-3.5 w-3.5" />
         </button>
         <button
-          className="rounded p-0.5 text-muted transition hover:text-accent"
+          className="rounded p-1.5 text-muted transition hover:text-accent"
+          aria-label={`Renombrar carpeta ${folder.name}`}
           title="Renombrar"
-          onClick={(e) => {
-            e.stopPropagation();
+          onClick={() => {
             setRenameValue(folder.name);
             onRename(folder.name);
           }}
         >
-          <Pencil className="h-3 w-3" />
+          <Pencil className="h-3.5 w-3.5" />
         </button>
         <button
-          className="rounded p-0.5 text-muted transition hover:text-red-400"
+          className="rounded p-1.5 text-muted transition hover:text-red-400"
+          aria-label={`Eliminar carpeta ${folder.name}`}
           title="Eliminar carpeta"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
+          onClick={onDelete}
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3.5 w-3.5" />
         </button>
       </span>
     </div>
@@ -360,61 +362,63 @@ function CollectionRow({
   return (
     <div
       ref={setNodeRef}
-      onClick={onSelect}
-      className={`group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-sm transition ${
+      className={`group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm transition ${
         selected
           ? "bg-surface-2 font-medium text-accent"
           : isOver
-            ? "bg-surface-2/80 text-foreground ring-1 ring-inset ring-accent/50"
-            : "text-foreground/80 hover:bg-surface-2"
+            ? "bg-surface-2/80 text-foreground"
+            : "text-foreground/80"
       }`}
     >
-      <Star className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-yellow-400" : "text-yellow-400/70"}`} />
-      <span className="min-w-0 flex-1 truncate">{collection.name}</span>
-      <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
-        {count}
-      </span>
-      <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={selected ? "page" : undefined}
+        className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition focus-visible:outline-offset-0 ${
+          isOver ? "ring-1 ring-inset ring-accent/60" : "hover:bg-surface-2"
+        }`}
+      >
+        <Star className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-yellow-400" : "text-yellow-400/70"}`} />
+        <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+          {count}
+        </span>
+      </button>
+      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-[700px]:opacity-100">
         <button
-          className="rounded p-0.5 text-muted transition hover:text-accent"
+          className="rounded p-1.5 text-muted transition hover:text-accent"
+          aria-label={`Subir colección ${collection.name}`}
           title="Subir"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMove(-1);
-          }}
+          onClick={() => onMove(-1)}
         >
-          <ChevronUp className="h-3 w-3" />
+          <ChevronUp className="h-3.5 w-3.5" />
         </button>
         <button
-          className="rounded p-0.5 text-muted transition hover:text-accent"
+          className="rounded p-1.5 text-muted transition hover:text-accent"
+          aria-label={`Bajar colección ${collection.name}`}
           title="Bajar"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMove(1);
-          }}
+          onClick={() => onMove(1)}
         >
-          <ChevronDown className="h-3 w-3" />
+          <ChevronDown className="h-3.5 w-3.5" />
         </button>
         <button
-          className="rounded p-0.5 text-muted transition hover:text-accent"
+          className="rounded p-1.5 text-muted transition hover:text-accent"
+          aria-label={`Renombrar colección ${collection.name}`}
           title="Renombrar"
-          onClick={(e) => {
-            e.stopPropagation();
+          onClick={() => {
             setRenameValue(collection.name);
             onRename(collection.name);
           }}
         >
-          <Pencil className="h-3 w-3" />
+          <Pencil className="h-3.5 w-3.5" />
         </button>
         <button
-          className="rounded p-0.5 text-muted transition hover:text-red-400"
+          className="rounded p-1.5 text-muted transition hover:text-red-400"
+          aria-label={`Eliminar colección ${collection.name}`}
           title="Eliminar colección"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
+          onClick={onDelete}
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3.5 w-3.5" />
         </button>
       </span>
     </div>
@@ -609,7 +613,7 @@ export function Sidebar({
   );
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-surface">
+    <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-surface max-[1100px]:w-56">
       <nav className="flex-1 overflow-y-auto p-3">
         {/* Sección: Estrategias */}
         <div className="mb-2 flex items-center gap-2 px-1">
@@ -620,10 +624,12 @@ export function Sidebar({
         </div>
 
         {/* Unorganized: siempre visible, target de drop */}
-        <div
+        <button
+          type="button"
           ref={unorganizedDroppable.setNodeRef}
           onClick={() => onSelectFolder(null)}
-          className={`mb-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition ${
+          aria-current={selectedFolderId === null ? "page" : undefined}
+          className={`mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium transition ${
             selectedFolderId === null
               ? "bg-surface-2 text-accent"
               : `text-foreground hover:bg-surface-2 ${unorganizedStyle}`
@@ -634,7 +640,7 @@ export function Sidebar({
           <span className="ml-auto rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
             {countForFolder(null)}
           </span>
-        </div>
+        </button>
 
         {/* Carpetas virtuales */}
         <div className="mt-4 mb-1 flex items-center justify-between px-1">

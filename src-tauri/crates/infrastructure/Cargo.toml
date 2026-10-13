@@ -14,6 +14,7 @@ dirs = { workspace = true }
 log = { workspace = true }
 zip = { workspace = true }
 regex = { workspace = true }
+quick-xml = "0.41"
 notify = { workspace = true }
 
 [dev-dependencies]

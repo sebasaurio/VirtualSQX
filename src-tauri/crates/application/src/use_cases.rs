@@ -138,7 +138,9 @@ pub fn scan_source_folder<
         let meta = fs.meta(&path)?;
         let now = now_unix();
 
-        let parsed = parser.parse(&bytes).unwrap_or_default();
+        let parsed = parser.parse(&bytes).ok_or_else(|| {
+            Error::Message(format!("No se pudieron leer los metadatos de {}", path.display()))
+        })?;
 
         let file_path = path.to_string_lossy().to_string();
         let file_name = path
@@ -252,26 +254,7 @@ pub fn list_filtered_strategy_items<R: StrategyRepository>(
     instrument: Option<&str>,
     broker: Option<&str>,
 ) -> Result<Vec<StrategyListItem>> {
-    let mut items = repo.list_with_folder(folder_id, status, search)?;
-    if let Some(inst) = instrument.filter(|s| !s.is_empty()) {
-        items.retain(|i| {
-            i.strategy
-                .instrument
-                .as_deref()
-                .map(|v| v.eq_ignore_ascii_case(inst))
-                .unwrap_or(false)
-        });
-    }
-    if let Some(br) = broker.filter(|s| !s.is_empty()) {
-        items.retain(|i| {
-            i.strategy
-                .broker
-                .as_deref()
-                .map(|v| v.eq_ignore_ascii_case(br))
-                .unwrap_or(false)
-        });
-    }
-    Ok(items)
+    repo.list_with_folder_facets(folder_id, status, search, instrument, broker)
 }
 
 // ---------------------------------------------------------------------------
@@ -730,11 +713,6 @@ pub fn scan_custom_projects_folder<
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let fallback_name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| file_name.clone());
-
         match repo.by_path(&file_path)? {
             Some(mut existing) => {
                 let changed = existing
@@ -748,10 +726,9 @@ pub fn scan_custom_projects_folder<
                 existing.last_seen_at = now;
 
                 if changed {
-                    let metadata = parser.parse(&bytes).unwrap_or_else(|| ProjectMetadata {
-                        display_name: fallback_name,
-                        ..ProjectMetadata::default()
-                    });
+                    let metadata = parser.parse(&bytes).ok_or_else(|| {
+                        Error::Message(format!("No se pudo leer el proyecto {}", path.display()))
+                    })?;
                     apply_project_metadata(repo, &mut existing, &metadata, now)?;
                     repo.update_metadata(&existing)?;
                     repo.replace_tasks(existing.id, &metadata.tasks)?;
@@ -768,10 +745,9 @@ pub fn scan_custom_projects_folder<
                 }
             }
             None => {
-                let metadata = parser.parse(&bytes).unwrap_or_else(|| ProjectMetadata {
-                    display_name: fallback_name,
-                    ..ProjectMetadata::default()
-                });
+                let metadata = parser.parse(&bytes).ok_or_else(|| {
+                    Error::Message(format!("No se pudo leer el proyecto {}", path.display()))
+                })?;
                 let mut project = CustomProject {
                     id: 0,
                     folder_id: folder.id,
@@ -871,6 +847,12 @@ pub fn list_custom_project_items<R: CustomProjectRepository>(
     Ok(items)
 }
 
+pub fn custom_project_counts<R: CustomProjectRepository>(
+    repo: &R,
+) -> Result<crate::ports::CustomProjectCounts> {
+    repo.counts()
+}
+
 /// Marca (o desmarca) un proyecto como favorito.
 pub fn set_custom_project_favorite<R: CustomProjectRepository>(
     repo: &mut R,
@@ -925,17 +907,30 @@ pub fn get_custom_project_detail<R: CustomProjectRepository, FS: FileSystemPort,
     let versions = repo.list_versions(project_id)?;
 
     let mut task_details = Vec::new();
-    if let Ok(bytes) = fs.read_bytes(Path::new(&project.file_path)) {
-        if let Some(entries) = parser.read_task_xmls(&bytes) {
-            for task in &tasks {
-                if let Some(xml) = entries.get(&task.task_xml_file) {
-                    let mut detail = parser.parse_task_detail(xml);
-                    detail.task_xml_file = task.task_xml_file.clone();
-                    task_details.push(detail);
+    let task_detail_error = match fs.read_bytes(Path::new(&project.file_path)) {
+        Ok(bytes) => match parser.read_task_xmls(&bytes) {
+            Some(entries) => {
+                for task in &tasks {
+                    if let Some(xml) = entries.get(&task.task_xml_file) {
+                        let mut detail = parser.parse_task_detail(xml);
+                        detail.task_xml_file = task.task_xml_file.clone();
+                        task_details.push(detail);
+                    }
                 }
+                let missing = tasks
+                    .iter()
+                    .filter(|task| !entries.contains_key(&task.task_xml_file))
+                    .count();
+                (missing > 0)
+                    .then(|| format!("Faltan los XML de configuración de {missing} tareas."))
             }
-        }
-    }
+            None => Some(
+                "No se pudieron leer los XML del proyecto. Comprueba el archivo y sus límites de tamaño."
+                    .to_string(),
+            ),
+        },
+        Err(error) => Some(format!("No se pudo leer el archivo del proyecto: {error}")),
+    };
 
     Ok(Some(CustomProjectDetail {
         project,
@@ -949,6 +944,7 @@ pub fn get_custom_project_detail<R: CustomProjectRepository, FS: FileSystemPort,
         databanks,
         versions,
         task_details,
+        task_detail_error,
     }))
 }
 

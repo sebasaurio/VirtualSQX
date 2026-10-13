@@ -1,13 +1,16 @@
+import { useEffect, useState } from "react";
 import { Inbox } from "lucide-react";
 import type { StrategyListItem, StrategyStatus, Tag } from "../types";
 import { StrategyCard } from "./StrategyCard";
 import { StrategyListRow } from "./StrategyListRow";
+import { PaginationControls } from "./PaginationControls";
 
 interface StrategyListProps {
   items: StrategyListItem[];
   tags: Tag[];
   isLoading: boolean;
   search: string;
+  pageKey: string;
   /** Vista compacta (filas en columnas) en lugar de tarjetas. */
   compact?: boolean;
   onSetStatus?: (strategyId: number, status: StrategyStatus) => void;
@@ -28,6 +31,7 @@ export function StrategyList({
   tags,
   isLoading,
   search,
+  pageKey,
   compact,
   onSetStatus,
   onRemoveFromCollection,
@@ -41,6 +45,10 @@ export function StrategyList({
   selectedIds,
   onToggleSelect,
 }: StrategyListProps) {
+  const pageSize = 100;
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [pageKey]);
+
   if (isLoading) {
     return <p className="px-1 py-6 text-sm text-muted">Cargando biblioteca…</p>;
   }
@@ -58,9 +66,26 @@ export function StrategyList({
     );
   }
 
+  const pages = Math.max(1, Math.ceil(items.length / pageSize));
+  const currentPage = Math.min(page, pages - 1);
+  const pageItems = items.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const from = items.length === 0 ? 0 : currentPage * pageSize + 1;
+  const to = Math.min((currentPage + 1) * pageSize, items.length);
+  const pagination = (
+    <PaginationControls
+      from={from}
+      to={to}
+      total={items.length}
+      page={currentPage}
+      pages={pages}
+      onPageChange={setPage}
+    />
+  );
+
   return (
     <div className="space-y-1.5">
-      {items.map((item) => {
+      {pagination}
+      {pageItems.map((item) => {
         const common = {
           key: item.strategy.id,
           strategy: item.strategy,
@@ -103,6 +128,7 @@ export function StrategyList({
           />
         );
       })}
+      {pagination}
     </div>
   );
 }

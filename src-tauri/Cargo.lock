@@ -3410,6 +3410,7 @@ dependencies = [
  "dirs",
  "log",
  "notify",
+ "quick-xml",
  "regex",
  "rusqlite",
  "sha2",

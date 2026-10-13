@@ -233,12 +233,18 @@ export interface CustomProjectDetail {
   databanks: ProjectDatabank[];
   versions: ProjectVersion[];
   task_details: TaskDetail[];
+  task_detail_error: string | null;
 }
 
 export interface ProjectListItem {
   project: CustomProject;
   folder_name: string;
   tags: string[];
+}
+
+export interface CustomProjectCounts {
+  total: number;
+  favorites: number;
 }
 
 export const PROJECT_TASK_TYPE_LABEL: Record<ProjectTaskType, string> = {

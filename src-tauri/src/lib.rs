@@ -545,6 +545,15 @@ fn list_custom_projects(
     use_cases::list_custom_project_items(&repo, &folder_names)
 }
 
+#[tauri::command]
+fn custom_project_counts(
+    state: State<'_, AppState>,
+) -> Result<sqx_application::ports::CustomProjectCounts> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteCustomProjectRepository::new(store.conn());
+    use_cases::custom_project_counts(&repo)
+}
+
 /// Detalle de un proyecto (tareas, databanks, versiones, config de cada tarea).
 #[tauri::command]
 fn get_custom_project_detail(
@@ -1440,6 +1449,7 @@ pub fn run() {
             scan_all_custom_project_folders,
             remove_custom_project_folder,
             list_custom_projects,
+            custom_project_counts,
             get_custom_project_detail,
             set_custom_project_notes,
             set_custom_project_favorite,

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { Columns3, Download, LayoutGrid, Rows3, Settings, Trash2 } from "lucide-react";
+import { AlertTriangle, Columns3, Download, LayoutGrid, Rows3, Settings, Trash2, X } from "lucide-react";
 import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { usePersistedState } from "./hooks/usePersistedState";
 import { api } from "./lib/api";
@@ -81,6 +81,19 @@ export default function App() {
   const [selectedStrategyId, setSelectedStrategyId] = useState<number | null>(null);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [addingFolder, setAddingFolder] = useState(false);
+  const [operationError, setOperationError] = useState<string | null>(null);
+
+  const reportOperationError = (error: unknown) => {
+    setOperationError(error instanceof Error ? error.message : String(error));
+  };
+
+  const runOperation = async (operation: () => Promise<unknown>) => {
+    try {
+      await operation();
+    } catch (error) {
+      reportOperationError(error);
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -94,7 +107,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor),
+  );
 
   const virtualFoldersQuery = useQuery({
     queryKey: ["virtual_folders"],
@@ -151,9 +167,15 @@ export default function App() {
     queryFn: api.listCustomProjectFolders,
   });
 
+  const projectCountsQuery = useQuery({
+    queryKey: ["project_counts"],
+    queryFn: api.customProjectCounts,
+  });
+
   const projectsQuery = useQuery({
     queryKey: ["projects"],
     queryFn: api.listCustomProjects,
+    enabled: projectsView,
   });
 
   const strategiesQuery = useQuery({
@@ -198,30 +220,52 @@ export default function App() {
   };
 
   useEffect(() => {
+    let active = true;
+    const cleanups: Array<() => void> = [];
+    const registerListener = (listener: Promise<() => void>) => {
+      listener
+        .then((cleanup) => {
+          if (active) cleanups.push(cleanup);
+          else cleanup();
+        })
+        .catch(() => undefined);
+    };
+
     api
       .startWatching()
-      .then(() => setWatching(true))
-      .catch(() => setWatching(false));
-    const unlisten = listen("library-changed", () => {
+      .then(() => {
+        if (active) setWatching(true);
+      })
+      .catch(() => {
+        if (active) setWatching(false);
+      });
+    registerListener(listen("library-changed", () => {
       queryClient.invalidateQueries();
-    });
-    const unlistenProjects = listen("projects-changed", () => {
+    }));
+    registerListener(listen("projects-changed", () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       queryClient.invalidateQueries({ queryKey: ["project_folders"] });
       queryClient.invalidateQueries({ queryKey: ["project_detail"] });
-    });
-    const unlistenProgress = listen<ScanProgress>("scan-progress", (event) => {
+    }));
+    registerListener(listen<ScanProgress>("scan-progress", (event) => {
       setScanProgress(event.payload);
-    });
-    const unlistenDone = listen("scan-done", () => {
+    }));
+    registerListener(listen("scan-done", () => {
       setScanProgress(null);
-    });
+    }));
     return () => {
-      unlisten.then((fn) => fn());
-      unlistenProjects.then((fn) => fn());
-      unlistenProgress.then((fn) => fn());
-      unlistenDone.then((fn) => fn());
+      active = false;
+      cleanups.forEach((cleanup) => cleanup());
     };
+  }, [queryClient]);
+
+  useEffect(() => {
+    const handleOperationError = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      reportOperationError(detail || "Ocurrió un error inesperado.");
+    };
+    window.addEventListener("sqx-operation-error", handleOperationError);
+    return () => window.removeEventListener("sqx-operation-error", handleOperationError);
   }, []);
 
   const addFolderMutation = useMutation({
@@ -275,11 +319,11 @@ export default function App() {
     },
   });
 
-  const exportBackup = async () => {
-    const picked = await api.saveBackupDialog();
-    if (!picked) return;
-    await api.exportBackup(picked);
-  };
+  const exportBackup = () =>
+    runOperation(async () => {
+      const picked = await api.saveBackupDialog();
+      if (picked) await api.exportBackup(picked);
+    });
 
   const exportCsv = async () => {
     const folderMap = new Map(folders.map(f => [f.id, f.name]));
@@ -306,7 +350,11 @@ export default function App() {
       notas: item.strategy.notes,
       archivo: item.strategy.file_path,
     }));
-    const escape = (v: string) => `"${v.split('"').join('""')}"`;
+    const escape = (value: string) => {
+      // Evita que Excel/LibreOffice interpreten datos importados como fórmulas.
+      const safeValue = /^[\u0000-\u0020]*[=+@-]/.test(value) ? `'${value}` : value;
+      return `"${safeValue.split('"').join('""')}"`;
+    };
     const header = [
       "nombre",
       "simbolo",
@@ -328,7 +376,9 @@ export default function App() {
       "archivo",
     ];
     const lines = [header.join(","), ...rows.map((r) => header.map((h) => escape(r[h as keyof typeof r])).join(","))];
-    await api.saveCsv(`${folderName.replace(/[^\w-]+/g, "_")}-estrategias.csv`, lines.join("\r\n"));
+    await runOperation(() =>
+      api.saveCsv(`${folderName.replace(/[^\w-]+/g, "_")}-estrategias.csv`, lines.join("\r\n")),
+    );
   };
 
   const moveMutation = useMutation({
@@ -429,6 +479,7 @@ export default function App() {
 
   const invalidateProjects = () => {
     queryClient.invalidateQueries({ queryKey: ["projects"] });
+    queryClient.invalidateQueries({ queryKey: ["project_counts"] });
     queryClient.invalidateQueries({ queryKey: ["project_folders"] });
     queryClient.invalidateQueries({ queryKey: ["project_detail"] });
     queryClient.invalidateQueries({ queryKey: ["project_history"] });
@@ -681,12 +732,34 @@ export default function App() {
       onDragCancel={() => setActiveDrag(null)}
     >
       <div className="flex h-screen flex-col bg-surface text-foreground">
-        <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-border px-4">
+        {operationError && (
+          <div
+            role="alert"
+            className="fixed right-4 top-14 z-[60] flex w-[min(28rem,calc(100vw-2rem))] items-start gap-2 rounded-md border border-red-400/40 bg-surface-2 p-3 text-sm text-foreground shadow-lg"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">No se completó la operación</p>
+              <p className="mt-0.5 break-words text-xs text-muted">{operationError}</p>
+              <p className="mt-1 text-xs text-muted">Comprueba la ruta y los permisos, y vuelve a intentarlo.</p>
+            </div>
+            <button
+              type="button"
+              className="rounded p-1 text-muted hover:text-foreground"
+              aria-label="Cerrar aviso de error"
+              onClick={() => setOperationError(null)}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,20rem)_minmax(0,1fr)] items-center gap-3 border-b border-border px-3 sm:gap-4 sm:px-4">
           <div className="font-semibold tracking-tight">SQX Organizer</div>
           <SearchBar ref={searchRef} />
           <div className="flex justify-end">
             <button
               className="rounded-md p-1.5 text-muted transition hover:text-accent"
+              aria-label="Abrir configuración"
               title="Configuración"
               onClick={() => setSettingsOpen(true)}
             >
@@ -718,10 +791,8 @@ export default function App() {
             projectsView={projectsView}
             onSelectProjects={() => setProjectsView(true)}
             projectFolders={projectFoldersQuery.data ?? []}
-            projectsCount={projectsQuery.data?.length ?? 0}
-            favoriteProjectsCount={
-              projectsQuery.data?.filter((p) => p.project.is_favorite).length ?? 0
-            }
+            projectsCount={projectCountsQuery.data?.total ?? 0}
+            favoriteProjectsCount={projectCountsQuery.data?.favorites ?? 0}
             onAddProjectFolder={addProjectFolderMutation.mutateAsync}
             onScanProjectFolder={scanProjectFolderMutation.mutate}
             onScanAllProjectFolders={() => scanAllProjectFoldersMutation.mutate()}
@@ -738,32 +809,54 @@ export default function App() {
             projectScanningId={scanningProjectId}
             projectScanningAll={scanningAllProjects}
             onCreateFolder={(name, parentId) =>
-              api.createVirtualFolder(name, parentId).then(() => invalidateAll())
+              runOperation(async () => {
+                await api.createVirtualFolder(name, parentId);
+                invalidateAll();
+              })
             }
             onRenameFolder={(folderId, newName) =>
-              api.renameVirtualFolder(folderId, newName).then(() => invalidateAll())
+              runOperation(async () => {
+                await api.renameVirtualFolder(folderId, newName);
+                invalidateAll();
+              })
             }
             onDeleteFolder={(folderId) =>
-              api.deleteVirtualFolder(folderId).then(() => {
+              runOperation(async () => {
+                await api.deleteVirtualFolder(folderId);
                 if (useUiStore.getState().folderId === folderId) setFolderId(null);
                 invalidateAll();
               })
             }
             onMoveFolder={(folderId, direction) =>
-              api.moveVirtualFolder(folderId, direction).then(() => invalidateAll())
+              void runOperation(async () => {
+                await api.moveVirtualFolder(folderId, direction);
+                invalidateAll();
+              })
             }
-            onCreateCollection={(name) => api.createCollection(name).then(() => invalidateAll())}
+            onCreateCollection={(name) =>
+              runOperation(async () => {
+                await api.createCollection(name);
+                invalidateAll();
+              })
+            }
             onRenameCollection={(collectionId, name) =>
-              api.renameCollection(collectionId, name).then(() => invalidateAll())
+              runOperation(async () => {
+                await api.renameCollection(collectionId, name);
+                invalidateAll();
+              })
             }
             onDeleteCollection={(collectionId) =>
-              api.deleteCollection(collectionId).then(() => {
+              runOperation(async () => {
+                await api.deleteCollection(collectionId);
                 if (useUiStore.getState().collectionId === collectionId) setCollectionId(null);
                 invalidateAll();
               })
             }
             onMoveCollection={(collectionId, direction) =>
-              api.moveCollection(collectionId, direction).then(() => invalidateAll())
+              void runOperation(async () => {
+                await api.moveCollection(collectionId, direction);
+                invalidateAll();
+              })
             }
             onDeleteTag={(tagId) => deleteTagMutation.mutate(tagId)}
             onAddSourceFolder={addFolderMutation.mutateAsync}
@@ -787,9 +880,15 @@ export default function App() {
             watching={watching}
             onToggleWatching={() => {
               if (watching) {
-                api.stopWatching().then(() => setWatching(false));
+                void runOperation(async () => {
+                  await api.stopWatching();
+                  setWatching(false);
+                });
               } else {
-                api.startWatching().then(() => setWatching(true));
+                void runOperation(async () => {
+                  await api.startWatching();
+                  setWatching(true);
+                });
               }
             }}
           />
@@ -832,6 +931,11 @@ export default function App() {
             {strategiesQuery.isError && (
               <div className="mb-3 rounded-md border border-red-400/40 bg-red-400/10 px-3 py-2 text-sm text-red-400">
                 {(strategiesQuery.error as Error).message}
+              </div>
+            )}
+            {projectsView && projectsQuery.isError && (
+              <div role="alert" className="mb-3 rounded-md border border-red-400/40 bg-red-400/10 px-3 py-2 text-sm text-red-400">
+                No se pudieron cargar los proyectos: {(projectsQuery.error as Error).message}
               </div>
             )}
             <header className="mb-3 flex items-baseline justify-between">
@@ -896,6 +1000,8 @@ export default function App() {
                   <div className="flex items-center rounded-md border border-border">
                     <button
                       onClick={() => setViewMode("grid")}
+                      aria-label="Vista de tarjetas"
+                      aria-pressed={viewMode === "grid"}
                       className={`rounded-l-md px-2 py-1 transition ${
                         viewMode === "grid"
                           ? "bg-surface-2 text-accent"
@@ -907,6 +1013,8 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => setViewMode("list")}
+                      aria-label="Vista de lista compacta"
+                      aria-pressed={viewMode === "list"}
                       className={`border-l border-border px-2 py-1 transition ${
                         viewMode === "list"
                           ? "bg-surface-2 text-accent"
@@ -918,6 +1026,8 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => setViewMode("board")}
+                      aria-label="Tablero por estado"
+                      aria-pressed={viewMode === "board"}
                       className={`rounded-r-md border-l border-border px-2 py-1 transition ${
                         viewMode === "board"
                           ? "bg-surface-2 text-accent"
@@ -989,11 +1099,12 @@ export default function App() {
             {projectsView ? (
               <ProjectsView
                 items={projectsQuery.data ?? []}
+                isLoading={projectsQuery.isLoading}
                 search={debouncedSearch}
                 onOpen={setSelectedProjectId}
                 onDuplicate={(projectId) => duplicateProjectMutation.mutate(projectId)}
-                onOpenFile={(filePath) => api.openCustomProjectFile(filePath)}
-                onRevealFile={(filePath) => api.revealCustomProjectFile(filePath)}
+                onOpenFile={(filePath) => void runOperation(() => api.openCustomProjectFile(filePath))}
+                onRevealFile={(filePath) => void runOperation(() => api.revealCustomProjectFile(filePath))}
                 onRemove={(projectId) => removeProjectMutation.mutate(projectId)}
                 onToggleFavorite={(id, favorite) =>
                   favoriteProjectMutation.mutate({ id, favorite })
@@ -1015,8 +1126,8 @@ export default function App() {
                 }
                 onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
                 onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
-                onOpenFile={(filePath) => api.openStrategyFile(filePath)}
-                onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+                onOpenFile={(filePath) => void runOperation(() => api.openStrategyFile(filePath))}
+                onRevealFile={(filePath) => void runOperation(() => api.revealStrategyInExplorer(filePath))}
                 onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
                 onArchiveDuplicates={(group) => {
                   const [, ...copies] = group.strategies;
@@ -1035,8 +1146,8 @@ export default function App() {
                 }
                 onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
                 onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
-                onOpenFile={(filePath) => api.openStrategyFile(filePath)}
-                onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+                onOpenFile={(filePath) => void runOperation(() => api.openStrategyFile(filePath))}
+                onRevealFile={(filePath) => void runOperation(() => api.revealStrategyInExplorer(filePath))}
                 onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
                 onOpenDetail={setSelectedStrategyId}
               />
@@ -1046,6 +1157,18 @@ export default function App() {
                 tags={tags}
                 isLoading={recent ? recentQuery.isLoading : strategiesQuery.isLoading}
                 search={debouncedSearch}
+                pageKey={[
+                  tagId,
+                  collectionId,
+                  folderId,
+                  status,
+                  instrument,
+                  broker,
+                  debouncedSearch,
+                  sortBy,
+                  sortDir,
+                  viewMode,
+                ].join("|")}
                 compact={viewMode === "list"}
                 onSetStatus={(strategyId, status) =>
                   statusMutation.mutate({ strategyId, status })
@@ -1058,8 +1181,8 @@ export default function App() {
                 }
                 onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
                 onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
-                onOpenFile={(filePath) => api.openStrategyFile(filePath)}
-                onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+                onOpenFile={(filePath) => void runOperation(() => api.openStrategyFile(filePath))}
+                onRevealFile={(filePath) => void runOperation(() => api.revealStrategyInExplorer(filePath))}
                 onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
                 selectMode={selectMode}
                 selectedIds={selectedIds}
@@ -1078,8 +1201,8 @@ export default function App() {
               onAddTag={(strategyId, name) => addTagMutation.mutate({ strategyId, name })}
               onRemoveTag={(strategyId, name) => removeTagMutation.mutate({ strategyId, name })}
               onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
-              onOpenFile={(filePath) => api.openStrategyFile(filePath)}
-              onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+              onOpenFile={(filePath) => void runOperation(() => api.openStrategyFile(filePath))}
+              onRevealFile={(filePath) => void runOperation(() => api.revealStrategyInExplorer(filePath))}
             />
           )}
           {selectedProjectId != null && (
@@ -1090,8 +1213,8 @@ export default function App() {
                 restoreVersionMutation.mutate({ projectId, versionId })
               }
               onDuplicate={(projectId) => duplicateProjectMutation.mutate(projectId)}
-              onOpenFile={(filePath) => api.openCustomProjectFile(filePath)}
-              onRevealFile={(filePath) => api.revealCustomProjectFile(filePath)}
+              onOpenFile={(filePath) => void runOperation(() => api.openCustomProjectFile(filePath))}
+              onRevealFile={(filePath) => void runOperation(() => api.revealCustomProjectFile(filePath))}
               onNotesChange={(projectId, notes) => projectNotesMutation.mutate({ projectId, notes })}
               onRemove={(projectId) => removeProjectMutation.mutate(projectId)}
               onToggleFavorite={(projectId, favorite) =>
