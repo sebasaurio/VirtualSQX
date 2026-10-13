@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use sqx_application::ports::{
     CollectionRepository, CustomProjectFolderRepository, CustomProjectRepository, DuplicateGroup,
     FolderWatcherPort, LibraryStats, SourceFolderRepository, StrategyListItem, StrategyRepository,
-    VirtualFolderRepository,
+    HasherPort, VirtualFolderRepository,
 };
 use sqx_application::use_cases::{self, AutoTag, ScanSummary};
 use sqx_domain::collections::Collection;
@@ -28,8 +28,73 @@ use sqx_infrastructure::{
 use sqx_shared::Result;
 use tauri::{Emitter, Manager, State};
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct SharedRepositoryConfig {
+    hub_url: String,
+    api_token: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SharedRepositoryStatus {
+    hub_url: String,
+    token_configured: bool,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct SharedArtifact {
+    id: String,
+    filename: String,
+    category: String,
+    file_type: String,
+    file_size_bytes: u64,
+    #[serde(default)]
+    sha256: String,
+    created_at: String,
+    symbol: String,
+    timeframe: String,
+    direction: String,
+    objective: String,
+    profit_factor: f64,
+    win_rate: f64,
+    trades: i64,
+    sharpe: f64,
+    drawdown_pct: f64,
+    tags: String,
+}
+
+fn shared_config(store: &mut SqliteStore) -> Result<SharedRepositoryConfig> {
+    store.conn().query_row(
+        "SELECT hub_url FROM shared_repository_config WHERE id = 1",
+        [],
+        |row| Ok(SharedRepositoryConfig { hub_url: row.get(0)?, api_token: String::new() }),
+    ).map_err(Into::into)
+}
+
+fn shared_hub_url(raw: &str) -> Result<String> {
+    let url = reqwest::Url::parse(raw.trim())
+        .map_err(|e| sqx_shared::Error::Message(format!("URL del Hub inválida: {e}")))?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err(sqx_shared::Error::Message(
+            "El Hub debe usar HTTPS; HTTP solo se permite en localhost".into(),
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(sqx_shared::Error::Message("La URL del Hub no debe incluir query ni fragmento".into()));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(sqx_shared::Error::Message("La URL del Hub no debe contener credenciales".into()));
+    }
+    Ok(raw.trim().trim_end_matches('/').to_string())
+}
+
+fn shared_http_error(context: &str, error: reqwest::Error) -> sqx_shared::Error {
+    sqx_shared::Error::Message(format!("{context}: {error}"))
+}
+
 struct AppState {
     store: Arc<Mutex<SqliteStore>>,
+    shared_api_token: Mutex<String>,
     watcher: Mutex<Option<NotifyFolderWatcher>>,
     project_watcher: Mutex<Option<NotifyFolderWatcher>>,
 }
@@ -1264,6 +1329,182 @@ fn app_data_path() -> Result<String> {
         .to_string())
 }
 
+#[tauri::command]
+fn shared_repository_status(state: State<'_, AppState>) -> Result<SharedRepositoryStatus> {
+    let mut store = state.store.lock().unwrap();
+    let config = shared_config(&mut store)?;
+    Ok(SharedRepositoryStatus {
+        hub_url: config.hub_url,
+        token_configured: !state.shared_api_token.lock().unwrap().is_empty(),
+    })
+}
+
+#[tauri::command]
+fn save_shared_repository_config(
+    state: State<'_, AppState>,
+    hub_url: String,
+    api_token: Option<String>,
+    clear_token: Option<bool>,
+) -> Result<SharedRepositoryStatus> {
+    let url = if hub_url.trim().is_empty() { String::new() } else { shared_hub_url(&hub_url)? };
+    let mut store = state.store.lock().unwrap();
+    let _ = shared_config(&mut store)?;
+    store.conn().execute(
+        "UPDATE shared_repository_config SET hub_url = ?1 WHERE id = 1",
+        rusqlite::params![url],
+    )?;
+    let mut token = state.shared_api_token.lock().unwrap();
+    if clear_token.unwrap_or(false) {
+        token.clear();
+    } else if let Some(value) = api_token.filter(|value| !value.trim().is_empty()) {
+        *token = value.trim().to_string();
+    }
+    Ok(SharedRepositoryStatus { hub_url: url, token_configured: !token.is_empty() })
+}
+
+#[tauri::command]
+async fn list_shared_artifacts(
+    state: State<'_, AppState>,
+    query: Option<String>,
+) -> Result<Vec<SharedArtifact>> {
+    let mut config = {
+        let mut store = state.store.lock().unwrap();
+        shared_config(&mut store)?
+    };
+    config.api_token = state.shared_api_token.lock().unwrap().clone();
+    if config.hub_url.is_empty() || config.api_token.is_empty() {
+        return Err(sqx_shared::Error::Message("Configura la URL del SQXTools Hub y un token API".into()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build().map_err(|e| shared_http_error("No se pudo iniciar el cliente HTTP", e))?;
+        let mut artifacts = Vec::new();
+        for category in ["cfx_project", "sqx_strategy"] {
+            let mut offset = 0usize;
+            loop {
+                let mut request = client.get(format!("{}/api/storage/artifacts", config.hub_url))
+                    .header("X-API-Token", &config.api_token)
+                    .query(&[("category", category), ("limit", "500"), ("offset", &offset.to_string())]);
+                if let Some(search) = query.as_deref().filter(|value| !value.trim().is_empty()) {
+                    request = request.query(&[("query", search)]);
+                }
+                let response = request.send().map_err(|e| shared_http_error("No se pudo consultar SQXTools", e))?;
+                let response = response.error_for_status().map_err(|e| shared_http_error("SQXTools rechazó la consulta del catálogo", e))?;
+                let body: serde_json::Value = response.json().map_err(|e| shared_http_error("Respuesta inválida del catálogo SQXTools", e))?;
+                let rows = body.get("artifacts").and_then(serde_json::Value::as_array)
+                    .ok_or_else(|| sqx_shared::Error::Message("SQXTools devolvió un catálogo inválido".into()))?;
+                let count = rows.len();
+                for row in rows {
+                    let artifact: SharedArtifact = serde_json::from_value(row.clone())
+                        .map_err(|e| sqx_shared::Error::Message(format!("Registro SQXTools inválido: {e}")))?;
+                    artifacts.push(artifact);
+                }
+                if count < 500 { break; }
+                offset += count;
+            }
+        }
+        artifacts.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(artifacts)
+    }).await.map_err(|e| sqx_shared::Error::Message(format!("catalog task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn import_shared_artifact(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    artifact: SharedArtifact,
+) -> Result<String> {
+    if !artifact.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(sqx_shared::Error::Message("Identificador de artefacto inválido".into()));
+    }
+    let extension = match (artifact.category.as_str(), artifact.file_type.to_ascii_lowercase().as_str()) {
+        ("cfx_project", "cfx") | ("cfx_project", "") => "cfx",
+        ("sqx_strategy", "sqx") | ("sqx_strategy", "") => "sqx",
+        _ => return Err(sqx_shared::Error::Message("Solo se pueden importar proyectos CFX y estrategias SQX".into())),
+    };
+    if (!artifact.sha256.is_empty() && (artifact.sha256.len() != 64 || !artifact.sha256.chars().all(|c| c.is_ascii_hexdigit())))
+        || artifact.id.len() < 16 {
+        return Err(sqx_shared::Error::Message("El catálogo contiene un SHA-256 inválido".into()));
+    }
+    let mut config = {
+        let mut store = state.store.lock().unwrap();
+        shared_config(&mut store)?
+    };
+    config.api_token = state.shared_api_token.lock().unwrap().clone();
+    if config.hub_url.is_empty() || config.api_token.is_empty() {
+        return Err(sqx_shared::Error::Message("Configura la URL del SQXTools Hub y un token API".into()));
+    }
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(180))
+            .redirect(reqwest::redirect::Policy::none())
+            .build().map_err(|e| shared_http_error("No se pudo iniciar el cliente HTTP", e))?;
+        let download = client.get(format!("{}/api/storage/artifacts/{}/download", config.hub_url, artifact.id))
+            .header("X-API-Token", &config.api_token)
+            .send().map_err(|e| shared_http_error("No se pudo descargar el artefacto desde SQXTools", e))?
+            .error_for_status().map_err(|e| shared_http_error("SQXTools no pudo servir el artefacto", e))?;
+        let bytes = download.bytes().map_err(|e| shared_http_error("Descarga incompleta desde SQXTools", e))?;
+        let actual_hash = Sha256Hasher.sha256_hex(&bytes);
+        let matches_hash = if artifact.sha256.is_empty() {
+            actual_hash.starts_with(&artifact.id)
+        } else {
+            actual_hash.eq_ignore_ascii_case(&artifact.sha256)
+        };
+        if !matches_hash {
+            return Err(sqx_shared::Error::Message("El SHA-256 descargado no coincide con el catálogo; se descartó el archivo".into()));
+        }
+
+        let kind = if extension == "cfx" { "projects" } else { "strategies" };
+        let cache_dir = sqx_infrastructure::app_data_dir()?.join("shared-repository").join(kind);
+        std::fs::create_dir_all(&cache_dir)?;
+        let target = cache_dir.join(format!("{}.{}", artifact.id, extension));
+        if target.exists() {
+            let cached = std::fs::read(&target)?;
+            if Sha256Hasher.sha256_hex(&cached) != actual_hash {
+                std::fs::remove_file(&target)?;
+            }
+        }
+        if !target.exists() {
+            let tmp = target.with_extension(format!("{}.tmp", extension));
+            std::fs::write(&tmp, &bytes)?;
+            std::fs::rename(&tmp, &target)?;
+        }
+        let folder_path = cache_dir.to_string_lossy().to_string();
+        if extension == "cfx" {
+            let folder = {
+                let mut guard = store.lock().unwrap();
+                let mut folders = SqliteCustomProjectFolderRepository::new(guard.conn());
+                folders.list()?.into_iter().find(|f| f.path.eq_ignore_ascii_case(&folder_path))
+                    .map(Ok).unwrap_or_else(|| use_cases::add_custom_project_folder(&mut folders, &folder_path, false))?
+            };
+            scan_project_folder_internal(&app, &store, &folder)?;
+            let _ = app.emit("projects-changed", ());
+        } else {
+            let folder = {
+                let mut guard = store.lock().unwrap();
+                let mut folders = SqliteSourceFolderRepository::new(guard.conn());
+                folders.list()?.into_iter().find(|f| f.path.eq_ignore_ascii_case(&folder_path))
+                    .map(Ok).unwrap_or_else(|| use_cases::add_source_folder(&mut folders, &folder_path, false))?
+            };
+            let mut guard = store.lock().unwrap();
+            let mut progress = |_processed: usize, _total: usize| {};
+            let summary = {
+                let mut repo = SqliteStrategyRepository::new(guard.conn());
+                use_cases::scan_source_folder(&WindowsFileSystem, &Sha256Hasher, &SqxParserImpl, &mut repo, &folder, &mut progress)?
+            };
+            SqliteSourceFolderRepository::new(guard.conn()).update_last_scan(folder.id, use_cases::now_unix())?;
+            let auto_tags = summary.auto_tags;
+            drop(guard);
+            apply_auto_tags(&store, auto_tags);
+            let _ = app.emit("strategies-changed", ());
+        }
+        Ok(target.to_string_lossy().to_string())
+    }).await.map_err(|e| sqx_shared::Error::Message(format!("import task failed: {e}")))?
+}
+
 /// Abre la carpeta de datos de la aplicación en el Explorador de Windows.
 #[tauri::command]
 fn open_data_dir() -> Result<()> {
@@ -1380,6 +1621,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
             store: Arc::new(Mutex::new(store)),
+            shared_api_token: Mutex::new(std::env::var("SQXTOOLS_HUB_TOKEN").unwrap_or_default()),
             watcher: Mutex::new(None),
             project_watcher: Mutex::new(None),
         })
@@ -1441,6 +1683,10 @@ pub fn run() {
             reveal_strategy_in_explorer,
             app_data_path,
             open_data_dir,
+            shared_repository_status,
+            save_shared_repository_config,
+            list_shared_artifacts,
+            import_shared_artifact,
             export_config,
             import_config,
             list_custom_project_folders,

@@ -20,6 +20,8 @@ import type {
   StrategyHistoryEntry,
   StrategyListItem,
   StrategyStatus,
+  SharedArtifact,
+  SharedRepositoryStatus,
   Tag,
   VirtualFolder,
 } from "../types";
@@ -36,6 +38,21 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 export const api = {
+  sharedRepositoryStatus: () => call<SharedRepositoryStatus>("shared_repository_status"),
+
+  saveSharedRepositoryConfig: (hubUrl: string, apiToken?: string, clearToken = false) =>
+    call<SharedRepositoryStatus>("save_shared_repository_config", {
+      hubUrl,
+      apiToken: apiToken ?? null,
+      clearToken,
+    }),
+
+  listSharedArtifacts: (query?: string) =>
+    call<SharedArtifact[]>("list_shared_artifacts", { query: query || null }),
+
+  importSharedArtifact: (artifact: SharedArtifact) =>
+    call<string>("import_shared_artifact", { artifact }),
+
   listSourceFolders: () => call<SourceFolder[]>("list_source_folders"),
 
   addSourceFolder: (path: string, recursive = false) =>

@@ -79,6 +79,20 @@ de "solo lectura": los archivos jamás se modifican salvo al restaurar/duplicar.
 - El **panel izquierdo** está separado en dos secciones: **Estrategias** y
   **Proyectos**.
 
+### Repositorio compartido de SQXTools
+
+VirtualSQX consulta el catálogo que SQXTools sirve desde Supabase y descarga
+desde su Vault (R2) proyectos `.cfx` y estrategias `.sqx`. La conexión se
+configura en **Ajustes → Repositorio compartido SQXTools** con la URL del Hub y
+un token API de solo lectura. VirtualSQX no publica archivos ni modifica el
+repositorio compartido. El token permanece en memoria durante la sesión; también
+se puede inyectar al iniciar con `SQXTOOLS_HUB_TOKEN`. No se deben usar claves
+de Supabase ni credenciales R2 en la aplicación de escritorio.
+
+Al importar, VirtualSQX descarga el artefacto mediante un endpoint `GET` del Hub,
+valida su SHA-256 antes de guardarlo en
+`%APPDATA%\\SQXOrganizer\\shared-repository` y lo indexa en la biblioteca local.
+
 Pendiente (roadmap):
 - Papelera.
 

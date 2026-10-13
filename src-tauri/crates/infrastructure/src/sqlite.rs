@@ -44,6 +44,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "007_custom_project_tags",
         include_str!("../migrations/007_custom_project_tags.sql"),
     ),
+    (
+        "008_shared_repository",
+        include_str!("../migrations/008_shared_repository.sql"),
+    ),
 ];
 
 /// Ruta de datos de la aplicación: `%APPDATA%/SQXOrganizer`.

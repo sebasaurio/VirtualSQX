@@ -46,6 +46,31 @@ export interface SourceFolder {
   last_scan_at: number | null;
 }
 
+export interface SharedRepositoryStatus {
+  hub_url: string;
+  token_configured: boolean;
+}
+
+export interface SharedArtifact {
+  id: string;
+  filename: string;
+  category: "cfx_project" | "sqx_strategy";
+  file_type: string;
+  file_size_bytes: number;
+  sha256: string;
+  created_at: string;
+  symbol: string;
+  timeframe: string;
+  direction: string;
+  objective: string;
+  profit_factor: number;
+  win_rate: number;
+  trades: number;
+  sharpe: number;
+  drawdown_pct: number;
+  tags: string;
+}
+
 export interface ScanSummary {
   added: number;
   updated: number;
