@@ -460,18 +460,29 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn move_strategies_to_folder(&mut self, ids: &[i64], folder_id: Option<i64>) -> Result<()> {
         let tx = self.conn.transaction()?;
-        for id in ids {
-            tx.execute(
-                "DELETE FROM strategy_folders WHERE strategy_id = ?1",
-                rusqlite::params![id],
-            )?;
-            if let Some(fid) = folder_id {
-                tx.execute(
-                    "INSERT INTO strategy_folders (strategy_id, folder_id) VALUES (?1, ?2)",
-                    rusqlite::params![id, fid],
-                )?;
+
+        // Use chunking to avoid exceeding SQLite parameter limits (default 999)
+        for chunk in ids.chunks(400) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!("DELETE FROM strategy_folders WHERE strategy_id IN ({})", placeholders);
+            let params = rusqlite::params_from_iter(chunk);
+            tx.execute(&sql, params)?;
+        }
+
+        if let Some(fid) = folder_id {
+            for chunk in ids.chunks(400) {
+                let placeholders = chunk.iter().map(|_| "(?, ?)").collect::<Vec<_>>().join(",");
+                let sql = format!("INSERT INTO strategy_folders (strategy_id, folder_id) VALUES {}", placeholders);
+
+                let mut params = Vec::with_capacity(chunk.len() * 2);
+                for &id in chunk {
+                    params.push(rusqlite::types::Value::Integer(id));
+                    params.push(rusqlite::types::Value::Integer(fid));
+                }
+                tx.execute(&sql, rusqlite::params_from_iter(params))?;
             }
         }
+
         tx.commit()?;
         Ok(())
     }
