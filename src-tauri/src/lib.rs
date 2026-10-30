@@ -773,24 +773,16 @@ fn list_custom_project_history(
 /// Abre un proyecto `.cfx` con su aplicación asociada (SQX).
 #[tauri::command]
 fn open_custom_project_file(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("cmd")
-        .arg("/C")
-        .arg("start")
-        .arg("")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::open_path(&file_path, None::<&str>)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
 /// Muestra un proyecto en el Explorador de Windows (seleccionado).
 #[tauri::command]
 fn reveal_custom_project_file(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::reveal_item_in_dir(&file_path)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
@@ -1217,13 +1209,8 @@ fn open_strategy_file(state: State<'_, AppState>, file_path: String) -> Result<(
             record_history(&mut store, id, "seen", None);
         }
     }
-    let output = std::process::Command::new("cmd")
-        .arg("/C")
-        .arg("start")
-        .arg("")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::open_path(&file_path, None::<&str>)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
@@ -1296,16 +1283,11 @@ fn remove_strategy(state: State<'_, AppState>, strategy_id: i64) -> Result<()> {
 
 /// Muestra un archivo en el Explorador de Windows (seleccionado).
 ///
-/// Nota: `explorer.exe` parsea su línea de comandos a mano, así que `/select,`
-/// y la ruta deben ir como argumentos separados (si van juntos, rutas con
-/// espacios o comas abren la ubicación equivocada).
+/// Muestra una estrategia en el explorador de archivos.
 #[tauri::command]
 fn reveal_strategy_in_explorer(file_path: String) -> Result<()> {
-    let output = std::process::Command::new("explorer.exe")
-        .arg("/select,")
-        .arg(&file_path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::reveal_item_in_dir(&file_path)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
@@ -1509,10 +1491,8 @@ async fn import_shared_artifact(
 #[tauri::command]
 fn open_data_dir() -> Result<()> {
     let path = sqx_infrastructure::app_data_dir()?;
-    let output = std::process::Command::new("explorer.exe")
-        .arg(path)
-        .spawn()?;
-    drop(output);
+    tauri_plugin_opener::open_path(path, None::<&str>)
+        .map_err(|e| sqx_shared::Error::Message(e.to_string()))?;
     Ok(())
 }
 
