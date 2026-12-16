@@ -28,6 +28,12 @@ export interface Strategy {
   global_sl: number | null;
   global_pt: number | null;
   logic_blocks: string[];
+  /** Fitness que SQX reportó al generar la estrategia (0..1, del settings.xml). */
+  fitness_is: number | null;
+  fitness_fs: number | null;
+  fitness_oos: number | null;
+  /** Métricas que SQX guardó en el .sqx (RecoveryFactor canónico, resto SQX_*). */
+  sqx_metrics: BacktestMetric[];
   status: StrategyStatus;
   file_hash: string | null;
   file_size: number | null;
@@ -280,4 +286,214 @@ export const PROJECT_TASK_TYPE_LABEL: Record<ProjectTaskType, string> = {
   SAVE_TO_FILES: "Guardar a archivos",
   GO_TO_TASK: "Ir a tarea",
   OTHER: "Otra",
+};
+
+// ---------------------------------------------------------------------------
+// Backtests (reportes de MetaTrader)
+// ---------------------------------------------------------------------------
+
+export type BacktestSource = "MT4" | "MT5" | "UNKNOWN";
+export type Verdict = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface BacktestMetric {
+  key: string;
+  value: number;
+  raw: string;
+}
+
+export interface BacktestResult {
+  id: number;
+  strategy_id: number | null;
+  custom_project_id: number | null;
+  source: BacktestSource;
+  symbol: string | null;
+  timeframe: string | null;
+  model: string | null;
+  test_from: string | null;
+  test_to: string | null;
+  deposit: number | null;
+  metrics: BacktestMetric[];
+  raw_labels: [string, string][];
+  file_path: string;
+  file_name: string;
+  file_hash: string | null;
+  verdict: Verdict;
+  notes: string;
+  imported_at: number;
+}
+
+export interface BacktestListItem {
+  result: BacktestResult;
+  strategy_name: string | null;
+  project_name: string | null;
+  tags: string[];
+}
+
+export interface BacktestMark {
+  id: number;
+  result_id: number;
+  metric_key: string;
+  is_good: boolean;
+  note: string | null;
+  created_at: number;
+}
+
+export interface BacktestTarget {
+  metric_key: string;
+  operator: string;
+  value: number;
+}
+
+export interface CriterionEvaluation {
+  criterion: string;
+  metric_key: string | null;
+  value: string | null;
+  passes: boolean | null;
+}
+
+export interface BacktestDetail {
+  result: BacktestResult;
+  strategy_name: string | null;
+  project_name: string | null;
+  tags: string[];
+  marks: BacktestMark[];
+  criteria: CriterionEvaluation[];
+}
+
+export interface ComparisonColumn {
+  result_id: number;
+  label: string;
+  imported_at: number;
+  symbol: string | null;
+  timeframe: string | null;
+  strategy_name: string | null;
+  project_name: string | null;
+  verdict: Verdict;
+  /** Fitness SQX (IS/FS/OOS) de la estrategia vinculada. */
+  fitness_is: number | null;
+  fitness_fs: number | null;
+  fitness_oos: number | null;
+}
+
+export interface ComparisonCell {
+  value: number | null;
+  raw: string | null;
+  is_good: boolean | null;
+  meets_target: boolean | null;
+  /** Cumple el criterio de aceptación del .cfx vinculado (si hay). */
+  meets_criterion: boolean | null;
+}
+
+export interface ComparisonRow {
+  metric_key: string;
+  label: string;
+  cells: ComparisonCell[];
+  best_index: number | null;
+  /** Criterio de aceptación SQX para esta métrica (si hay). */
+  sqx_criterion: string | null;
+}
+
+export interface BacktestComparison {
+  columns: ComparisonColumn[];
+  rows: ComparisonRow[];
+  targets: BacktestTarget[];
+  /** Estrategias vinculadas a los reportes, con lo que SQX reportó de cada una. */
+  sqx_strategies: SqxStrategyReference[];
+}
+
+export interface SqxMetricView {
+  key: string;
+  label: string;
+  value: number;
+  raw: string;
+}
+
+export interface SqxStrategyReference {
+  strategy_id: number;
+  strategy_name: string;
+  fitness_is: number | null;
+  fitness_fs: number | null;
+  fitness_oos: number | null;
+  metrics: SqxMetricView[];
+}
+
+export interface BacktestImportSummary {
+  added: number;
+  skipped: number;
+  failed: [string, string][];
+}
+
+export const BACKTEST_METRIC_KEYS = [
+  "NET_PROFIT",
+  "GROSS_PROFIT",
+  "GROSS_LOSS",
+  "PROFIT_FACTOR",
+  "EXPECTED_PAYOFF",
+  "RECOVERY_FACTOR",
+  "SHARPE_RATIO",
+  "ABSOLUTE_DRAWDOWN",
+  "MAXIMAL_DRAWDOWN",
+  "RELATIVE_DRAWDOWN",
+  "TOTAL_TRADES",
+  "PROFIT_TRADES",
+  "LOSS_TRADES",
+  "SHORT_TRADES",
+  "LONG_TRADES",
+  "LARGEST_PROFIT_TRADE",
+  "LARGEST_LOSS_TRADE",
+  "AVERAGE_PROFIT_TRADE",
+  "AVERAGE_LOSS_TRADE",
+  "MAX_CONSECUTIVE_WINS",
+  "MAX_CONSECUTIVE_LOSSES",
+] as const;
+
+export const BACKTEST_METRIC_LABELS: Record<string, string> = {
+  NET_PROFIT: "Beneficio neto total",
+  GROSS_PROFIT: "Beneficio bruto",
+  GROSS_LOSS: "Pérdida bruta",
+  PROFIT_FACTOR: "Factor de beneficio",
+  EXPECTED_PAYOFF: "Recompensa esperada",
+  RECOVERY_FACTOR: "Factor de recuperación",
+  SHARPE_RATIO: "Ratio de Sharpe",
+  ABSOLUTE_DRAWDOWN: "Drawdown absoluto",
+  MAXIMAL_DRAWDOWN: "Drawdown máximo",
+  RELATIVE_DRAWDOWN: "Drawdown relativo",
+  TOTAL_TRADES: "Total de operaciones",
+  PROFIT_TRADES: "Operaciones ganadoras",
+  LOSS_TRADES: "Operaciones perdedoras",
+  SHORT_TRADES: "Operaciones cortas",
+  LONG_TRADES: "Operaciones largas",
+  LARGEST_PROFIT_TRADE: "Mayor operación ganadora",
+  LARGEST_LOSS_TRADE: "Mayor operación perdedora",
+  AVERAGE_PROFIT_TRADE: "Ganancia media por operación",
+  AVERAGE_LOSS_TRADE: "Pérdida media por operación",
+  MAX_CONSECUTIVE_WINS: "Racha máxima de ganancias",
+  MAX_CONSECUTIVE_LOSSES: "Racha máxima de pérdidas",
+};
+
+/** Métricas cuyo mejor valor es el menor (drawdowns, pérdidas). */
+export const BACKTEST_LOWER_BETTER = new Set([
+  "GROSS_LOSS",
+  "ABSOLUTE_DRAWDOWN",
+  "MAXIMAL_DRAWDOWN",
+  "RELATIVE_DRAWDOWN",
+  "LARGEST_LOSS_TRADE",
+  "AVERAGE_LOSS_TRADE",
+  "MAX_CONSECUTIVE_LOSSES",
+]);
+
+export function backtestMetricLabel(key: string): string {
+  return BACKTEST_METRIC_LABELS[key] ?? key;
+}
+
+export const VERDICT_LABEL: Record<Verdict, string> = {
+  PENDING: "Sin evaluar",
+  APPROVED: "Aprobado",
+  REJECTED: "Rechazado",
+};
+
+export const SOURCE_LABEL: Record<BacktestSource, string> = {
+  MT4: "MetaTrader 4",
+  MT5: "MetaTrader 5",
+  UNKNOWN: "Desconocido",
 };

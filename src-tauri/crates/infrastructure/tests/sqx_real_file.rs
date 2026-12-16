@@ -28,6 +28,15 @@ fn parses_real_sqx_sample() {
     assert_eq!(meta.lot_size, Some(0.1));
     assert_eq!(meta.global_sl, Some(0.0));
     assert_eq!(meta.global_pt, Some(0.0));
+    assert_eq!(meta.fitness_is, Some(0.91453));
+    // Métricas del blob SQStats (muestra principal, dirección long).
+    let rf = meta
+        .sqx_metrics
+        .iter()
+        .find(|m| m.key == "RECOVERY_FACTOR")
+        .expect("recovery factor SQX");
+    assert!((rf.value - 47.87).abs() < 0.01);
+    assert!(meta.sqx_metrics.iter().any(|m| m.key == "SQX_TotalMFE"));
     for block in [
         "TrueRange",
         "EnterAtStop",
