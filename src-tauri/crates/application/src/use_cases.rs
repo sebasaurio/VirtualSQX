@@ -2289,7 +2289,7 @@ mod tests {
     struct StubParser;
     impl SqxParser for StubParser {
         fn parse(&self, _content: &[u8]) -> Option<sqx_domain::strategy::StrategyMetadata> {
-            None
+            Some(sqx_domain::strategy::StrategyMetadata::default())
         }
     }
 
