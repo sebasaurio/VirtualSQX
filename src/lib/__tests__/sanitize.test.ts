@@ -32,4 +32,12 @@ describe("sanitizeHtml", () => {
     expect(out).not.toContain("onclick");
     expect(out).not.toContain("javascript:");
   });
+
+  it("elimina XSS complejo o malformado", () => {
+    const out = sanitizeHtml(
+      "<a href='jAvascRipT:alert(1)'>link</a><img src=x onerror=alert(1)>",
+    );
+    expect(out).not.toContain("alert(1)");
+    expect(out).not.toContain("onerror");
+  });
 });
