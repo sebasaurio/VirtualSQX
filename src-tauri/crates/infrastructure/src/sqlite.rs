@@ -577,6 +577,20 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         Ok(())
     }
 
+    fn remove_batch(&mut self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+
+        let tx = self.conn.transaction()?;
+        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let sql = format!("DELETE FROM strategies WHERE id IN ({})", placeholders);
+        let params: Vec<&dyn rusqlite::ToSql> = ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+        tx.execute(&sql, params.as_slice())?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn facets(&self) -> Result<LibraryFacets> {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT instrument FROM strategies \

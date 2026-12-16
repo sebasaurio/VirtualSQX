@@ -92,6 +92,8 @@ pub trait StrategyRepository {
     fn stats(&self) -> Result<LibraryStats>;
     /// Elimina el registro de una estrategia (no toca el archivo físico).
     fn remove(&mut self, id: i64) -> Result<()>;
+    /// Elimina múltiples registros de estrategias a la vez (no toca archivos físicos).
+    fn remove_batch(&mut self, ids: &[i64]) -> Result<()>;
     /// Estrategias con el mismo hash (posibles duplicados entre carpetas).
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>>;
     /// Marca la estrategia que coincide con la ruta como «vista ahora».

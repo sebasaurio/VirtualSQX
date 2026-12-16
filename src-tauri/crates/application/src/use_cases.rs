@@ -612,8 +612,10 @@ pub fn list_strategy_history<H: StrategyHistoryRepository>(
 pub fn remove_unorganized_strategies<R: StrategyRepository>(repo: &mut R) -> Result<usize> {
     let items = repo.list(Some(StrategyStatus::Unorganized), None)?;
     let ids: Vec<i64> = items.iter().map(|s| s.id).collect();
-    for id in &ids {
-        repo.remove(*id)?;
+
+    // Chunking the array to avoid exceeding the bound variable limits in SQLite (usually 999)
+    for chunk in ids.chunks(400) {
+        repo.remove_batch(chunk)?;
     }
     Ok(ids.len())
 }
@@ -1350,6 +1352,12 @@ mod tests {
             self.folder_of.remove(&id);
             for members in self.membership.values_mut() {
                 members.retain(|m| *m != id);
+            }
+            Ok(())
+        }
+        fn remove_batch(&mut self, ids: &[i64]) -> Result<()> {
+            for id in ids {
+                self.remove(*id)?;
             }
             Ok(())
         }

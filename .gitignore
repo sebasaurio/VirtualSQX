@@ -27,4 +27,4 @@ src-tauri/target
 *.ntvs*
 *.njsproj
 *.sln
-*.sw?
+*.sw?perf-test/target/
