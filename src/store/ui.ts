@@ -25,6 +25,12 @@ interface UiState {
   projectsView: boolean;
   /** Proyecto seleccionado en el panel de detalle. */
   selectedProjectId: number | null;
+  /** Vista de backtests (reportes de MetaTrader) activa. */
+  backtestsView: boolean;
+  /** Reporte seleccionado en el panel de detalle. */
+  selectedBacktestId: number | null;
+  /** Reportes marcados para la tabla comparativa. */
+  compareIds: number[];
   setSearch: (value: string) => void;
   setFolderId: (value: number | null) => void;
   setCollectionId: (value: number | null) => void;
@@ -37,6 +43,9 @@ interface UiState {
   setOrphans: (value: boolean) => void;
   setProjectsView: (value: boolean) => void;
   setSelectedProjectId: (value: number | null) => void;
+  setBacktestsView: (value: boolean) => void;
+  setSelectedBacktestId: (value: number | null) => void;
+  setCompareIds: (value: number[]) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -52,23 +61,30 @@ export const useUiStore = create<UiState>((set) => ({
   orphans: false,
   projectsView: false,
   selectedProjectId: null,
+  backtestsView: false,
+  selectedBacktestId: null,
+  compareIds: [],
   setSearch: (search) => set({ search }),
   setFolderId: (folderId) =>
-    set({ folderId, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
+    set({ folderId, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setCollectionId: (collectionId) =>
-    set({ collectionId, folderId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
+    set({ collectionId, folderId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setTagId: (tagId) =>
-    set({ tagId, folderId: null, collectionId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
+    set({ tagId, folderId: null, collectionId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setStatus: (status) => set({ status }),
   setInstrument: (instrument) => set({ instrument }),
   setBroker: (broker) => set({ broker }),
   setDuplicates: (duplicates) =>
-    set({ duplicates, folderId: null, collectionId: null, tagId: null, recent: false, orphans: false, projectsView: false, selectedProjectId: null }),
+    set({ duplicates, folderId: null, collectionId: null, tagId: null, recent: false, orphans: false, projectsView: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setRecent: (recent) =>
-    set({ recent, folderId: null, collectionId: null, tagId: null, duplicates: false, orphans: false, projectsView: false, selectedProjectId: null }),
+    set({ recent, folderId: null, collectionId: null, tagId: null, duplicates: false, orphans: false, projectsView: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setOrphans: (orphans) =>
-    set({ orphans, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, projectsView: false, selectedProjectId: null }),
+    set({ orphans, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, projectsView: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setProjectsView: (projectsView) =>
-    set({ projectsView, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, selectedProjectId: null }),
+    set({ projectsView, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, selectedProjectId: null, backtestsView: false, selectedBacktestId: null }),
   setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
+  setBacktestsView: (backtestsView) =>
+    set({ backtestsView, folderId: null, collectionId: null, tagId: null, duplicates: false, recent: false, orphans: false, projectsView: false, selectedProjectId: null, selectedBacktestId: null }),
+  setSelectedBacktestId: (selectedBacktestId) => set({ selectedBacktestId }),
+  setCompareIds: (compareIds) => set({ compareIds }),
 }));

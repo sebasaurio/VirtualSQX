@@ -7,10 +7,14 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionCount, CollectionRepository, CustomProjectCounts, CustomProjectFolderRepository,
+    BacktestRepository, CollectionCount, CollectionRepository,
+    CustomProjectCounts, CustomProjectFolderRepository,
     CustomProjectRepository, DuplicateGroup, FolderCount, LibraryFacets, LibraryStats,
     SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
     StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
+};
+use sqx_domain::backtest_result::{
+    BacktestMark, BacktestResult, BacktestTarget, BacktestSource, Verdict,
 };
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::{
@@ -46,6 +50,18 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "008_shared_repository",
         include_str!("../migrations/008_shared_repository.sql"),
+    ),
+    (
+        "009_backtest_results",
+        include_str!("../migrations/009_backtest_results.sql"),
+    ),
+    (
+        "010_strategy_fitness",
+        include_str!("../migrations/010_strategy_fitness.sql"),
+    ),
+    (
+        "011_strategy_sqx_metrics",
+        include_str!("../migrations/011_strategy_sqx_metrics.sql"),
     ),
 ];
 
@@ -140,6 +156,10 @@ fn row_to_strategy(row: &rusqlite::Row<'_>) -> rusqlite::Result<Strategy> {
                 .collect()
         })
         .unwrap_or_default();
+    let metrics_raw: String = row.get(29)?;
+    let sqx_metrics =
+        serde_json::from_str::<Vec<sqx_domain::backtest_result::BacktestMetric>>(&metrics_raw)
+            .unwrap_or_default();
     Ok(Strategy {
         id: row.get(0)?,
         file_path: row.get(1)?,
@@ -160,6 +180,10 @@ fn row_to_strategy(row: &rusqlite::Row<'_>) -> rusqlite::Result<Strategy> {
         global_sl: row.get(23)?,
         global_pt: row.get(24)?,
         logic_blocks,
+        fitness_is: row.get(26)?,
+        fitness_fs: row.get(27)?,
+        fitness_oos: row.get(28)?,
+        sqx_metrics,
         status: parse_status(&status_raw),
         file_hash: row.get::<_, Option<String>>(8)?.map(FileHash::new),
         file_size: row.get(9)?,
@@ -227,6 +251,13 @@ pub struct SqliteStrategyRepository<'a> {
     conn: &'a mut Connection,
 }
 
+/// Columnas base de `strategies` (sin carpeta ni tags) en orden fijo.
+const STRATEGY_COLS: &str = "id, file_path, file_name, display_name, symbol, timeframe, direction, \
+     status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, \
+     broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, \
+     money_management, lot_size, global_sl, global_pt, logic_blocks, fitness_is, fitness_fs, \
+     fitness_oos, sqx_metrics";
+
 impl<'a> SqliteStrategyRepository<'a> {
     pub fn new(conn: &'a mut Connection) -> Self {
         Self { conn }
@@ -241,12 +272,13 @@ impl<'a> SqliteStrategyRepository<'a> {
         broker: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
+            "SELECT {STRATEGY_COLS}, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              WHERE 1=1",
         );
+        sql = sql.replace("{STRATEGY_COLS}", STRATEGY_COLS);
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
         match folder_id {
@@ -286,15 +318,15 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     fn by_path(&self, file_path: &str) -> Result<Option<Strategy>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks FROM strategies WHERE file_path = ?1")?;
+            .prepare(&format!("SELECT {STRATEGY_COLS} FROM strategies WHERE file_path = ?1"))?;
         let mut rows = stmt.query_map([file_path], row_to_strategy)?;
         Ok(rows.next().transpose()?)
     }
 
     fn insert(&mut self, strategy: &Strategy) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+            "INSERT INTO strategies (file_path, file_name, display_name, symbol, timeframe, direction, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, fitness_is, fitness_fs, fitness_oos, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, sqx_metrics)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -314,6 +346,9 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.global_sl,
                 strategy.global_pt,
                 strategy.logic_blocks.join("|"),
+                strategy.fitness_is,
+                strategy.fitness_fs,
+                strategy.fitness_oos,
                 strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
@@ -321,6 +356,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.updated_at,
                 strategy.last_seen_at,
                 strategy.notes,
+                serde_json::to_string(&strategy.sqx_metrics).unwrap_or_else(|_| "[]".to_string()),
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -328,7 +364,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn update(&mut self, strategy: &Strategy) -> Result<()> {
         self.conn.execute(
-            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, instrument=?7, broker=?8, instrument_name=?9, instrument_base=?10, engine=?11, entry_indicators=?12, exit_indicators=?13, money_management=?14, lot_size=?15, global_sl=?16, global_pt=?17, logic_blocks=?18, status=?19, file_hash=?20, file_size=?21, created_at=?22, updated_at=?23, last_seen_at=?24, notes=?26 WHERE id=?25",
+            "UPDATE strategies SET file_path=?1, file_name=?2, display_name=?3, symbol=?4, timeframe=?5, direction=?6, instrument=?7, broker=?8, instrument_name=?9, instrument_base=?10, engine=?11, entry_indicators=?12, exit_indicators=?13, money_management=?14, lot_size=?15, global_sl=?16, global_pt=?17, logic_blocks=?18, fitness_is=?19, fitness_fs=?20, fitness_oos=?21, status=?22, file_hash=?23, file_size=?24, created_at=?25, updated_at=?26, last_seen_at=?27, notes=?29, sqx_metrics=?30 WHERE id=?28",
             rusqlite::params![
                 strategy.file_path,
                 strategy.file_name,
@@ -348,6 +384,9 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.global_sl,
                 strategy.global_pt,
                 strategy.logic_blocks.join("|"),
+                strategy.fitness_is,
+                strategy.fitness_fs,
+                strategy.fitness_oos,
                 strategy.status.as_str(),
                 strategy.file_hash.as_ref().map(|h| h.as_str()),
                 strategy.file_size,
@@ -356,6 +395,7 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
                 strategy.last_seen_at,
                 strategy.id,
                 strategy.notes,
+                serde_json::to_string(&strategy.sqx_metrics).unwrap_or_else(|_| "[]".to_string()),
             ],
         )?;
         Ok(())
@@ -363,8 +403,9 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 
     fn list(&self, status: Option<StrategyStatus>, search: Option<&str>) -> Result<Vec<Strategy>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks FROM strategies WHERE 1=1",
+            "SELECT {STRATEGY_COLS} FROM strategies WHERE 1=1",
         );
+        sql = sql.replace("{STRATEGY_COLS}", STRATEGY_COLS);
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
         if let Some(st) = status {
@@ -506,12 +547,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
+            "SELECT {STRATEGY_COLS}, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              WHERE EXISTS (SELECT 1 FROM strategy_collections sc WHERE sc.strategy_id = s.id AND sc.collection_id = ?1)",
         );
+        sql = sql.replace("{STRATEGY_COLS}", STRATEGY_COLS);
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         params.push(Box::new(collection_id));
 
@@ -539,12 +581,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
         search: Option<&str>,
     ) -> Result<Vec<StrategyListItem>> {
         let mut sql = String::from(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
+            "SELECT {STRATEGY_COLS}, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st2 JOIN tags t ON t.id = st2.tag_id WHERE st2.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              WHERE EXISTS (SELECT 1 FROM strategy_tags st WHERE st.strategy_id = s.id AND st.tag_id = ?1)",
         );
+        sql = sql.replace("{STRATEGY_COLS}", STRATEGY_COLS);
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         params.push(Box::new(tag_id));
 
@@ -625,15 +668,15 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     }
 
     fn list_duplicates(&self) -> Result<Vec<DuplicateGroup>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {STRATEGY_COLS}, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              WHERE s.file_hash IS NOT NULL \
                AND s.file_hash IN (SELECT file_hash FROM strategies WHERE file_hash IS NOT NULL GROUP BY file_hash HAVING COUNT(*) > 1) \
              ORDER BY s.file_hash, s.last_seen_at DESC",
-        )?;
+        ))?;
         let rows = stmt.query_map([], row_to_strategy_item)?;
         let items: Vec<StrategyListItem> = rows.collect::<rusqlite::Result<_>>()?;
 
@@ -671,13 +714,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     }
 
     fn list_recent(&self, limit: i64) -> Result<Vec<StrategyListItem>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, file_path, file_name, display_name, symbol, timeframe, direction, status, file_hash, file_size, created_at, updated_at, last_seen_at, notes, instrument, broker, instrument_name, instrument_base, engine, entry_indicators, exit_indicators, money_management, lot_size, global_sl, global_pt, logic_blocks, sf.folder_id, \
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {STRATEGY_COLS}, sf.folder_id, \
              (SELECT GROUP_CONCAT(t.name, char(1)) FROM strategy_tags st JOIN tags t ON t.id = st.tag_id WHERE st.strategy_id = s.id) AS tags \
              FROM strategies s \
              LEFT JOIN strategy_folders sf ON sf.strategy_id = s.id \
              ORDER BY s.last_seen_at DESC, s.id DESC LIMIT ?1",
-        )?;
+        ))?;
         let rows = stmt.query_map(rusqlite::params![limit], row_to_strategy_item)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -712,13 +755,13 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
 }
 
 fn row_to_strategy_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<StrategyListItem> {
-    let tags_raw: Option<String> = row.get(27)?;
+    let tags_raw: Option<String> = row.get(31)?;
     let tags = tags_raw
         .map(|s| s.split('\u{1}').map(|t| t.to_string()).collect())
         .unwrap_or_default();
     Ok(StrategyListItem {
         strategy: row_to_strategy(row)?,
-        folder_id: row.get(26)?,
+        folder_id: row.get(30)?,
         tags,
     })
 }
@@ -1137,6 +1180,33 @@ impl TagRepository for SqliteTagRepository<'_> {
              WHERE cpt.custom_project_id = ?1 ORDER BY t.name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([project_id], row_to_tag)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn add_to_backtest(&mut self, tag_id: i64, result_id: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO backtest_result_tags (backtest_result_id, tag_id) \
+             VALUES (?1, ?2)",
+            rusqlite::params![result_id, tag_id],
+        )?;
+        Ok(())
+    }
+
+    fn remove_from_backtest(&mut self, tag_id: i64, result_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM backtest_result_tags WHERE backtest_result_id = ?1 AND tag_id = ?2",
+            rusqlite::params![result_id, tag_id],
+        )?;
+        Ok(())
+    }
+
+    fn for_backtest(&self, result_id: i64) -> Result<Vec<Tag>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.name FROM tags t \
+             JOIN backtest_result_tags brt ON brt.tag_id = t.id \
+             WHERE brt.backtest_result_id = ?1 ORDER BY t.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([result_id], row_to_tag)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }
@@ -1665,6 +1735,263 @@ impl CustomProjectRepository for SqliteCustomProjectRepository<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Repositorio de backtests
+// ---------------------------------------------------------------------------
+
+fn row_to_backtest_result(row: &rusqlite::Row<'_>) -> rusqlite::Result<BacktestResult> {
+    let metrics_raw: String = row.get(10)?;
+    let labels_raw: String = row.get(11)?;
+    let metrics = serde_json::from_str::<Vec<sqx_domain::backtest_result::BacktestMetric>>(
+        &metrics_raw,
+    )
+    .unwrap_or_default();
+    let raw_labels = serde_json::from_str::<Vec<(String, String)>>(&labels_raw).unwrap_or_default();
+    let source_raw: String = row.get(3)?;
+    let verdict_raw: String = row.get(15)?;
+    Ok(BacktestResult {
+        id: row.get(0)?,
+        strategy_id: row.get(1)?,
+        custom_project_id: row.get(2)?,
+        source: BacktestSource::from_str(&source_raw),
+        symbol: row.get(4)?,
+        timeframe: row.get(5)?,
+        model: row.get(6)?,
+        test_from: row.get(7)?,
+        test_to: row.get(8)?,
+        deposit: row.get(9)?,
+        metrics,
+        raw_labels,
+        file_path: row.get(12)?,
+        file_name: row.get(13)?,
+        file_hash: row.get(14)?,
+        verdict: Verdict::from_str(&verdict_raw),
+        notes: row.get(16)?,
+        imported_at: row.get(17)?,
+    })
+}
+
+fn row_to_backtest_mark(row: &rusqlite::Row<'_>) -> rusqlite::Result<BacktestMark> {
+    let is_good: i64 = row.get(3)?;
+    Ok(BacktestMark {
+        id: row.get(0)?,
+        result_id: row.get(1)?,
+        metric_key: row.get(2)?,
+        is_good: is_good != 0,
+        note: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+fn row_to_backtest_target(row: &rusqlite::Row<'_>) -> rusqlite::Result<BacktestTarget> {
+    Ok(BacktestTarget {
+        metric_key: row.get(0)?,
+        operator: row.get(1)?,
+        value: row.get(2)?,
+    })
+}
+
+const BACKTEST_COLS: &str = "id, strategy_id, custom_project_id, source, symbol, timeframe, \
+     model, test_from, test_to, deposit, metrics, raw_labels, file_path, file_name, file_hash, \
+     verdict, notes, imported_at";
+
+pub struct SqliteBacktestRepository<'a> {
+    conn: &'a mut Connection,
+}
+
+impl<'a> SqliteBacktestRepository<'a> {
+    pub fn new(conn: &'a mut Connection) -> Self {
+        Self { conn }
+    }
+}
+
+impl BacktestRepository for SqliteBacktestRepository<'_> {
+    fn by_path(&self, file_path: &str) -> Result<Option<BacktestResult>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {BACKTEST_COLS} FROM backtest_results WHERE file_path = ?1"))?;
+        let mut rows = stmt.query_map([file_path], row_to_backtest_result)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn by_hash(&self, file_hash: &str) -> Result<Option<BacktestResult>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {BACKTEST_COLS} FROM backtest_results WHERE file_hash = ?1"))?;
+        let mut rows = stmt.query_map([file_hash], row_to_backtest_result)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn insert(&mut self, result: &BacktestResult) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO backtest_results (strategy_id, custom_project_id, source, symbol, \
+             timeframe, model, test_from, test_to, deposit, metrics, raw_labels, file_path, \
+             file_name, file_hash, verdict, notes, imported_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            rusqlite::params![
+                result.strategy_id,
+                result.custom_project_id,
+                result.source.as_str(),
+                result.symbol,
+                result.timeframe,
+                result.model,
+                result.test_from,
+                result.test_to,
+                result.deposit,
+                serde_json::to_string(&result.metrics).unwrap_or_else(|_| "[]".to_string()),
+                serde_json::to_string(&result.raw_labels).unwrap_or_else(|_| "[]".to_string()),
+                result.file_path,
+                result.file_name,
+                result.file_hash,
+                result.verdict.as_str(),
+                result.notes,
+                result.imported_at
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn get(&self, id: i64) -> Result<Option<BacktestResult>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {BACKTEST_COLS} FROM backtest_results WHERE id = ?1"))?;
+        let mut rows = stmt.query_map([id], row_to_backtest_result)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn list(&self) -> Result<Vec<BacktestResult>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {BACKTEST_COLS} FROM backtest_results ORDER BY imported_at DESC, id DESC"
+        ))?;
+        let rows = stmt.query_map([], row_to_backtest_result)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn remove(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM backtest_results WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    }
+
+    fn set_notes(&mut self, id: i64, notes: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE backtest_results SET notes = ?1 WHERE id = ?2",
+            rusqlite::params![notes, id],
+        )?;
+        Ok(())
+    }
+
+    fn set_verdict(&mut self, id: i64, verdict: Verdict) -> Result<()> {
+        self.conn.execute(
+            "UPDATE backtest_results SET verdict = ?1 WHERE id = ?2",
+            rusqlite::params![verdict.as_str(), id],
+        )?;
+        Ok(())
+    }
+
+    fn link_strategy(&mut self, id: i64, strategy_id: Option<i64>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE backtest_results SET strategy_id = ?1 WHERE id = ?2",
+            rusqlite::params![strategy_id, id],
+        )?;
+        Ok(())
+    }
+
+    fn link_project(&mut self, id: i64, project_id: Option<i64>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE backtest_results SET custom_project_id = ?1 WHERE id = ?2",
+            rusqlite::params![project_id, id],
+        )?;
+        Ok(())
+    }
+
+    fn upsert_mark(
+        &mut self,
+        result_id: i64,
+        metric_key: &str,
+        is_good: bool,
+        note: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO backtest_result_marks (result_id, metric_key, is_good, note, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (result_id, metric_key) DO UPDATE SET is_good = excluded.is_good, \
+             note = excluded.note",
+            rusqlite::params![
+                result_id,
+                metric_key,
+                is_good as i64,
+                note,
+                sqx_application::use_cases::now_unix()
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn remove_mark(&mut self, result_id: i64, metric_key: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM backtest_result_marks WHERE result_id = ?1 AND metric_key = ?2",
+            rusqlite::params![result_id, metric_key],
+        )?;
+        Ok(())
+    }
+
+    fn list_marks(&self, result_id: i64) -> Result<Vec<BacktestMark>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, result_id, metric_key, is_good, note, created_at \
+             FROM backtest_result_marks WHERE result_id = ?1",
+        )?;
+        let rows = stmt.query_map([result_id], row_to_backtest_mark)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn list_targets(&self) -> Result<Vec<BacktestTarget>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT metric_key, operator, value FROM backtest_targets",
+        )?;
+        let rows = stmt.query_map([], row_to_backtest_target)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn set_target(&mut self, metric_key: &str, operator: &str, value: f64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO backtest_targets (metric_key, operator, value) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (metric_key) DO UPDATE SET operator = excluded.operator, \
+             value = excluded.value",
+            rusqlite::params![metric_key, operator, value],
+        )?;
+        Ok(())
+    }
+
+    fn remove_target(&mut self, metric_key: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM backtest_targets WHERE metric_key = ?1",
+            rusqlite::params![metric_key],
+        )?;
+        Ok(())
+    }
+
+    fn tag_names_for_backtests(&self) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT brt.backtest_result_id, t.name FROM tags t \
+             JOIN backtest_result_tags brt ON brt.tag_id = t.id \
+             ORDER BY t.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut map: std::collections::HashMap<i64, Vec<String>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (result_id, name) = row?;
+            map.entry(result_id).or_default().push(name);
+        }
+        Ok(map)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1805,6 +2132,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1901,6 +2232,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1973,6 +2308,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -2031,6 +2370,10 @@ mod tests {
                 global_sl: None,
                 global_pt: None,
                 logic_blocks: Vec::new(),
+                fitness_is: None,
+                fitness_fs: None,
+                fitness_oos: None,
+                sqx_metrics: Vec::new(),
                 status: StrategyStatus::Unorganized,
                 file_hash: None,
                 file_size: None,
@@ -2177,6 +2520,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -2370,6 +2717,62 @@ mod tests {
             folder_repo.delete(folder).unwrap();
             let repo = SqliteCustomProjectRepository::new(store.conn());
             assert!(repo.get(project).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn strategy_fitness_and_sqx_metrics_roundtrip() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let strategy = Strategy {
+            id: 0,
+            file_path: "C:\\SQX\\fit.sqx".to_string(),
+            file_name: "fit.sqx".to_string(),
+            display_name: "Fit".to_string(),
+            symbol: Some("XAUUSD".to_string()),
+            timeframe: Some("H4".to_string()),
+            direction: Some(Direction::Long),
+            instrument: None,
+            broker: None,
+            instrument_name: None,
+            instrument_base: None,
+            engine: None,
+            entry_indicators: None,
+            exit_indicators: None,
+            money_management: None,
+            lot_size: None,
+            global_sl: None,
+            global_pt: None,
+            logic_blocks: Vec::new(),
+            fitness_is: Some(0.91453),
+            fitness_fs: Some(0.954218),
+            fitness_oos: Some(0.920228),
+            sqx_metrics: vec![sqx_domain::backtest_result::BacktestMetric {
+                key: "RECOVERY_FACTOR".to_string(),
+                value: 47.87,
+                raw: "47.87".to_string(),
+            }],
+            status: StrategyStatus::Unorganized,
+            file_hash: None,
+            file_size: None,
+            created_at: 1,
+            updated_at: 1,
+            last_seen_at: 1,
+            notes: String::new(),
+        };
+        let id = {
+            let mut repo = SqliteStrategyRepository::new(store.conn());
+            repo.insert(&strategy).unwrap()
+        };
+        {
+            let repo = SqliteStrategyRepository::new(store.conn());
+            let back = repo.by_path("C:\\SQX\\fit.sqx").unwrap().unwrap();
+            assert_eq!(back.id, id);
+            assert_eq!(back.fitness_is, Some(0.91453));
+            assert_eq!(back.fitness_oos, Some(0.920228));
+            assert_eq!(back.sqx_metrics.len(), 1);
+            assert_eq!(back.sqx_metrics[0].key, "RECOVERY_FACTOR");
+            assert!((back.sqx_metrics[0].value - 47.87).abs() < 0.001);
         }
     }
 }

@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use sqx_domain::backtest_result::{
+    BacktestMark, BacktestMetric, BacktestResult, BacktestTarget, ParsedBacktestReport, Verdict,
+};
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::{
     CustomProject, CustomProjectFolder, CustomProjectHistoryEntry, ParsedDatabank, ParsedTask,
@@ -194,6 +197,9 @@ pub trait TagRepository {
     fn add_to_custom_project(&mut self, tag_id: i64, project_id: i64) -> Result<()>;
     fn remove_from_custom_project(&mut self, tag_id: i64, project_id: i64) -> Result<()>;
     fn for_custom_project(&self, project_id: i64) -> Result<Vec<Tag>>;
+    fn add_to_backtest(&mut self, tag_id: i64, result_id: i64) -> Result<()>;
+    fn remove_from_backtest(&mut self, tag_id: i64, result_id: i64) -> Result<()>;
+    fn for_backtest(&self, result_id: i64) -> Result<Vec<Tag>>;
 }
 
 /// Acceso a la persistencia de carpetas fuente.
@@ -353,3 +359,162 @@ pub trait CfxParser {
     /// Reescribe el atributo `name` del primer `<Project ...>` del ZIP.
     fn rewrite_project_name(&self, bytes: &[u8], new_name: &str) -> Option<Vec<u8>>;
 }
+
+// ---------------------------------------------------------------------------
+// Backtests (reportes de MetaTrader)
+// ---------------------------------------------------------------------------
+
+/// Parser de un reporte HTML de backtest de MetaTrader.
+pub trait MtReportParser {
+    fn parse(&self, bytes: &[u8]) -> Option<ParsedBacktestReport>;
+}
+
+/// Acceso a la persistencia de resultados de backtest, marcas, objetivos y tags.
+pub trait BacktestRepository {
+    fn by_path(&self, file_path: &str) -> Result<Option<BacktestResult>>;
+    fn by_hash(&self, file_hash: &str) -> Result<Option<BacktestResult>>;
+    fn insert(&mut self, result: &BacktestResult) -> Result<i64>;
+    fn get(&self, id: i64) -> Result<Option<BacktestResult>>;
+    fn list(&self) -> Result<Vec<BacktestResult>>;
+    fn remove(&mut self, id: i64) -> Result<()>;
+    fn set_notes(&mut self, id: i64, notes: &str) -> Result<()>;
+    fn set_verdict(&mut self, id: i64, verdict: Verdict) -> Result<()>;
+    fn link_strategy(&mut self, id: i64, strategy_id: Option<i64>) -> Result<()>;
+    fn link_project(&mut self, id: i64, project_id: Option<i64>) -> Result<()>;
+    fn upsert_mark(
+        &mut self,
+        result_id: i64,
+        metric_key: &str,
+        is_good: bool,
+        note: Option<&str>,
+    ) -> Result<()>;
+    fn remove_mark(&mut self, result_id: i64, metric_key: &str) -> Result<()>;
+    fn list_marks(&self, result_id: i64) -> Result<Vec<BacktestMark>>;
+    fn list_targets(&self) -> Result<Vec<BacktestTarget>>;
+    fn set_target(&mut self, metric_key: &str, operator: &str, value: f64) -> Result<()>;
+    fn remove_target(&mut self, metric_key: &str) -> Result<()>;
+    /// Nombres de tags por reporte (para el listado, vía JOIN).
+    fn tag_names_for_backtests(&self) -> Result<std::collections::HashMap<i64, Vec<String>>>;
+}
+
+/// Resultado de backtest con los nombres resueltos de su estrategia/proyecto
+/// vinculados y sus tags (DTO para la UI).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct BacktestListItem {
+    pub result: BacktestResult,
+    pub strategy_name: Option<String>,
+    pub project_name: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// Evaluación de un criterio de aceptación de SQX contra un reporte.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CriterionEvaluation {
+    /// Texto original del criterio (p.ej. "ProfitFactor > 1.1").
+    pub criterion: String,
+    /// Métrica del reporte usada para evaluarlo, si se pudo resolver.
+    pub metric_key: Option<String>,
+    /// Valor del reporte usado (texto original).
+    pub value: Option<String>,
+    /// `Some(true/false)` si se pudo evaluar; `None` si no hay métrica mapeada.
+    pub passes: Option<bool>,
+}
+
+/// Detalle de un reporte para la ficha de la UI.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct BacktestDetail {
+    pub result: BacktestResult,
+    pub strategy_name: Option<String>,
+    pub project_name: Option<String>,
+    pub tags: Vec<String>,
+    pub marks: Vec<BacktestMark>,
+    /// Criterios de aceptación del proyecto `.cfx` vinculado, evaluados.
+    pub criteria: Vec<CriterionEvaluation>,
+}
+
+/// Columna de la comparativa: un reporte.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ComparisonColumn {
+    pub result_id: i64,
+    pub label: String,
+    pub imported_at: i64,
+    pub symbol: Option<String>,
+    pub timeframe: Option<String>,
+    pub strategy_name: Option<String>,
+    pub project_name: Option<String>,
+    pub verdict: Verdict,
+    /// Fitness que SQX reportó para la estrategia vinculada (IS/FS/OOS).
+    pub fitness_is: Option<f64>,
+    pub fitness_fs: Option<f64>,
+    pub fitness_oos: Option<f64>,
+}
+
+/// Celda de la comparativa para una métrica y un reporte.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ComparisonCell {
+    pub value: Option<f64>,
+    pub raw: Option<String>,
+    /// Marca manual bueno/malo del usuario, si existe.
+    pub is_good: Option<bool>,
+    /// Cumple el objetivo (si existe un target para la métrica).
+    pub meets_target: Option<bool>,
+    /// Cumple el criterio de aceptación del `.cfx` vinculado (si hay).
+    pub meets_criterion: Option<bool>,
+}
+
+/// Fila de la comparativa: una métrica con sus valores por reporte.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ComparisonRow {
+    pub metric_key: String,
+    pub label: String,
+    pub cells: Vec<ComparisonCell>,
+    /// Índice de la columna con el mejor valor (None si ningún valor).
+    pub best_index: Option<usize>,
+    /// Criterio de aceptación SQX (del `.cfx` vinculado) para esta métrica.
+    pub sqx_criterion: Option<String>,
+}
+
+/// Tabla comparativa entre varios reportes.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct BacktestComparison {
+    pub columns: Vec<ComparisonColumn>,
+    pub rows: Vec<ComparisonRow>,
+    /// Objetivos globales definidos por el usuario (para la columna «Meta»).
+    pub targets: Vec<BacktestTarget>,
+    /// Estrategias vinculadas a los reportes comparados, con lo que SQX
+    /// reportó de cada una (fitness + métricas del `.sqx`). No requiere
+    /// vincular ningún proyecto: basta con la estrategia.
+    pub sqx_strategies: Vec<SqxStrategyReference>,
+}
+
+/// Métrica individual de la referencia SQX de una estrategia.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SqxMetricView {
+    pub key: String,
+    pub label: String,
+    pub value: f64,
+    pub raw: String,
+}
+
+/// Lo que SQX dice de una estrategia vinculada (para comparar contra MT).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SqxStrategyReference {
+    pub strategy_id: i64,
+    pub strategy_name: String,
+    pub fitness_is: Option<f64>,
+    pub fitness_fs: Option<f64>,
+    pub fitness_oos: Option<f64>,
+    pub metrics: Vec<SqxMetricView>,
+}
+
+/// Instantánea de una estrategia para la comparativa: nombre, fitness y
+/// métricas SQX del `.sqx`.
+#[derive(Debug, Clone, Default)]
+pub struct SqxStrategySnapshot {
+    pub name: String,
+    pub fitness_is: Option<f64>,
+    pub fitness_fs: Option<f64>,
+    pub fitness_oos: Option<f64>,
+    pub metrics: Vec<BacktestMetric>,
+}
+

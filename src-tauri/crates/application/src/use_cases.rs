@@ -3,9 +3,13 @@
 //! Cada función es el *tracer bullet* de un flujo del producto:
 //! añadir carpeta fuente, escanear, listar y buscar estrategias.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
+use sqx_domain::backtest_result::{
+    BacktestResult, BacktestTarget, Verdict, METRIC_KEYS, metric_is_lower_better, metric_label,
+};
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::{
     CustomProject, CustomProjectFolder, ProjectMetadata, VersionSource,
@@ -17,10 +21,16 @@ use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_shared::{Error, Result};
 
 use crate::ports::{
-    CfxParser, CollectionCount, CollectionRepository, CustomProjectDetail,
-    CustomProjectFolderRepository, CustomProjectRepository, FileSystemPort, FolderCount,
-    HasherPort, LibraryFacets, LibraryStats, ProjectListItem, SourceFolderRepository, SqxParser,
-    StrategyHistoryEntry, StrategyHistoryRepository, StrategyListItem, StrategyRepository,
+    BacktestComparison, BacktestDetail, BacktestListItem,
+    BacktestRepository, CfxParser, CollectionCount,
+    CollectionRepository, ComparisonCell, ComparisonColumn,
+    ComparisonRow, CriterionEvaluation, CustomProjectDetail,
+    CustomProjectFolderRepository, CustomProjectRepository, FileSystemPort,
+    FolderCount, HasherPort, LibraryFacets,
+    LibraryStats, MtReportParser, ProjectListItem,
+    SourceFolderRepository, SqxMetricView, SqxParser,
+    SqxStrategyReference, SqxStrategySnapshot, StrategyHistoryEntry,
+    StrategyHistoryRepository, StrategyListItem, StrategyRepository,
     TagRepository, VirtualFolderRepository,
 };
 
@@ -170,6 +180,10 @@ pub fn scan_source_folder<
                 existing.global_sl = parsed.global_sl;
                 existing.global_pt = parsed.global_pt;
                 existing.logic_blocks = parsed.logic_blocks.clone();
+                existing.fitness_is = parsed.fitness_is;
+                existing.fitness_fs = parsed.fitness_fs;
+                existing.fitness_oos = parsed.fitness_oos;
+                existing.sqx_metrics = parsed.sqx_metrics.clone();
                 repo.update(&existing)?;
                 summary.updated += 1;
                 let tags = auto_tag_names(&parsed);
@@ -201,6 +215,10 @@ pub fn scan_source_folder<
                     global_sl: parsed.global_sl,
                     global_pt: parsed.global_pt,
                     logic_blocks: parsed.logic_blocks.clone(),
+                    fitness_is: parsed.fitness_is,
+                    fitness_fs: parsed.fitness_fs,
+                    fitness_oos: parsed.fitness_oos,
+                    sqx_metrics: parsed.sqx_metrics.clone(),
                     status: StrategyStatus::Unorganized,
                     file_hash: Some(FileHash::new(hash)),
                     file_size: Some(meta.size),
@@ -547,6 +565,30 @@ pub fn remove_tag_from_strategy<T: TagRepository>(
 /// Tags asignados a una estrategia.
 pub fn tags_for_strategy<T: TagRepository>(repo: &T, strategy_id: i64) -> Result<Vec<Tag>> {
     repo.for_strategy(strategy_id)
+}
+
+/// Añade un tag a un reporte de backtest, creándolo si no existe (idempotente).
+pub fn add_tag_to_backtest<T: TagRepository>(
+    repo: &mut T,
+    result_id: i64,
+    tag_name: &str,
+) -> Result<Tag> {
+    let tag = create_tag(repo, tag_name)?;
+    repo.add_to_backtest(tag.id, result_id)?;
+    Ok(tag)
+}
+
+/// Quita un tag de un reporte de backtest (no borra el tag).
+pub fn remove_tag_from_backtest<T: TagRepository>(
+    repo: &mut T,
+    result_id: i64,
+    tag_name: &str,
+) -> Result<()> {
+    let name = tag_name.trim();
+    if let Some(tag) = repo.find_by_name(name)? {
+        repo.remove_from_backtest(tag.id, result_id)?;
+    }
+    Ok(())
 }
 
 /// Lista las estrategias (con carpeta y tags) que llevan un tag.
@@ -1128,6 +1170,546 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+// ---------------------------------------------------------------------------
+// Backtests (reportes de MetaTrader)
+// ---------------------------------------------------------------------------
+
+/// Resumen de una importación de reportes de backtest.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BacktestImportSummary {
+    pub added: usize,
+    pub skipped: usize,
+    /// Rutas que no se pudieron importar (con el motivo).
+    pub failed: Vec<(String, String)>,
+}
+
+/// Importa uno o más reportes HTML de backtest de MetaTrader.
+///
+/// Deduplica por hash de contenido y por ruta; los archivos que no parsean o
+/// no existen se registran en `failed`.
+pub fn import_backtest_reports<
+    FS: FileSystemPort,
+    H: HasherPort,
+    P: MtReportParser,
+    R: BacktestRepository,
+>(
+    fs: &FS,
+    hasher: &H,
+    parser: &P,
+    repo: &mut R,
+    file_paths: &[String],
+    strategy_id: Option<i64>,
+    custom_project_id: Option<i64>,
+) -> Result<BacktestImportSummary> {
+    let mut summary = BacktestImportSummary {
+        added: 0,
+        skipped: 0,
+        failed: Vec::new(),
+    };
+
+    for path in file_paths {
+        let path_obj = Path::new(path);
+        let bytes = match fs.read_bytes(path_obj) {
+            Ok(b) => b,
+            Err(e) => {
+                summary.failed.push((path.clone(), format!("no se pudo leer: {e}")));
+                continue;
+            }
+        };
+
+        let report = match parser.parse(&bytes) {
+            Some(r) => r,
+            None => {
+                summary
+                    .failed
+                    .push((path.clone(), "el archivo no parece un reporte de MetaTrader".to_string()));
+                continue;
+            }
+        };
+
+        if report.metrics.is_empty() {
+            summary.failed.push((
+                path.clone(),
+                "no se encontraron métricas de backtest en el reporte".to_string(),
+            ));
+            continue;
+        }
+
+        let hash = hasher.sha256_hex(&bytes);
+        if repo.by_hash(&hash)?.is_some() || repo.by_path(path)?.is_some() {
+            summary.skipped += 1;
+            continue;
+        }
+
+        let file_name = path_obj
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
+
+        let result = BacktestResult {
+            id: 0,
+            strategy_id,
+            custom_project_id,
+            source: report.source,
+            symbol: report.symbol,
+            timeframe: report.timeframe,
+            model: report.model,
+            test_from: report.test_from,
+            test_to: report.test_to,
+            deposit: report.deposit,
+            metrics: report.metrics,
+            raw_labels: report.raw_labels,
+            file_path: path.clone(),
+            file_name,
+            file_hash: Some(hash),
+            verdict: Verdict::Pending,
+            notes: String::new(),
+            imported_at: now_unix(),
+        };
+        repo.insert(&result)?;
+        summary.added += 1;
+    }
+
+    Ok(summary)
+}
+
+/// Lista los reportes con los nombres resueltos de su estrategia/proyecto
+/// vinculados y sus tags.
+pub fn list_backtest_items<R: BacktestRepository>(
+    repo: &R,
+    strategy_names: &HashMap<i64, String>,
+    project_names: &HashMap<i64, String>,
+    tags: &HashMap<i64, Vec<String>>,
+) -> Result<Vec<BacktestListItem>> {
+    Ok(repo
+        .list()?
+        .into_iter()
+        .map(|result| BacktestListItem {
+            strategy_name: result
+                .strategy_id
+                .and_then(|id| strategy_names.get(&id).cloned()),
+            project_name: result
+                .custom_project_id
+                .and_then(|id| project_names.get(&id).cloned()),
+            tags: tags.get(&result.id).cloned().unwrap_or_default(),
+            result,
+        })
+        .collect())
+}
+
+/// Detalle de un reporte: marcas, tags y criterios evaluados.
+pub fn get_backtest_detail<R: BacktestRepository>(
+    repo: &R,
+    result_id: i64,
+    strategy_names: &HashMap<i64, String>,
+    project_names: &HashMap<i64, String>,
+    tags: Vec<String>,
+    criteria: Vec<String>,
+) -> Result<Option<BacktestDetail>> {
+    let Some(result) = repo.get(result_id)? else {
+        return Ok(None);
+    };
+    let marks = repo.list_marks(result_id)?;
+    let evaluated = evaluate_criteria(&criteria, &result.metrics);
+    Ok(Some(BacktestDetail {
+        strategy_name: result
+            .strategy_id
+            .and_then(|id| strategy_names.get(&id).cloned()),
+        project_name: result
+            .custom_project_id
+            .and_then(|id| project_names.get(&id).cloned()),
+        tags,
+        marks,
+        criteria: evaluated,
+        result,
+    }))
+}
+
+/// Mapa de criterio SQX -> métrica del reporte (las que se pueden comparar).
+fn criterion_metric_key(criterion: &str) -> Option<&'static str> {
+    let lower = criterion.to_lowercase();
+    if lower.contains("profit factor") || lower.contains("profitfactor") {
+        Some("PROFIT_FACTOR")
+    } else if lower.contains("net profit") || lower.contains("netprofit") {
+        Some("NET_PROFIT")
+    } else if lower.contains("expected payoff") || lower.contains("expectedpayoff") {
+        Some("EXPECTED_PAYOFF")
+    } else if lower.contains("recovery factor") || lower.contains("recoveryfactor") {
+        Some("RECOVERY_FACTOR")
+    } else if lower.contains("sharpe") {
+        Some("SHARPE_RATIO")
+    } else if lower.contains("drawdown") {
+        Some("MAXIMAL_DRAWDOWN")
+    } else if lower.contains("total trades") || lower.contains("tradescount") || lower.contains("trades") {
+        Some("TOTAL_TRADES")
+    } else if lower.contains("avg profit") || lower.contains("average profit") {
+        Some("AVERAGE_PROFIT_TRADE")
+    } else if lower.contains("avg loss") || lower.contains("average loss") {
+        Some("AVERAGE_LOSS_TRADE")
+    } else {
+        None
+    }
+}
+
+/// Evalúa los criterios de aceptación de SQX (p.ej. "ProfitFactor > 1.1")
+/// contra las métricas de un reporte.
+pub fn evaluate_criteria(
+    criteria: &[String],
+    metrics: &[sqx_domain::backtest_result::BacktestMetric],
+) -> Vec<CriterionEvaluation> {
+    criteria
+        .iter()
+        .map(|criterion| {
+            let Some(key) = criterion_metric_key(criterion) else {
+                return CriterionEvaluation {
+                    criterion: criterion.clone(),
+                    metric_key: None,
+                    value: None,
+                    passes: None,
+                };
+            };
+            let Some(metric) = metrics.iter().find(|m| m.key == key) else {
+                return CriterionEvaluation {
+                    criterion: criterion.clone(),
+                    metric_key: Some(key.to_string()),
+                    value: None,
+                    passes: None,
+                };
+            };
+            CriterionEvaluation {
+                criterion: criterion.clone(),
+                metric_key: Some(key.to_string()),
+                value: Some(metric.raw.clone()),
+                passes: evaluate_condition(criterion, metric.value),
+            }
+        })
+        .collect()
+}
+
+/// Evalúa un criterio tipo "ProfitFactor > 1.1" contra un valor.
+fn evaluate_condition(criterion: &str, value: f64) -> Option<bool> {
+    let (lhs, op, rhs) = split_condition(criterion)?;
+    let target: f64 = rhs.trim().parse().ok()?;
+    if lhs.is_empty() {
+        return None;
+    }
+    Some(match op {
+        ">" => value > target,
+        ">=" => value >= target,
+        "<" => value < target,
+        "<=" => value <= target,
+        "==" | "=" => (value - target).abs() < f64::EPSILON,
+        _ => return None,
+    })
+}
+
+fn split_condition(criterion: &str) -> Option<(String, &str, String)> {
+    for op in [">=", "<=", "==", "=", ">", "<"] {
+        if let Some((lhs, rhs)) = criterion.split_once(op) {
+            return Some((lhs.trim().to_string(), op, rhs.to_string()));
+        }
+    }
+    None
+}
+
+/// Evalúa si un valor cumple un objetivo del usuario.
+fn meets_target(target: &BacktestTarget, value: f64) -> Option<bool> {
+    Some(match target.operator.as_str() {
+        ">" => value > target.value,
+        ">=" => value >= target.value,
+        "<" => value < target.value,
+        "<=" => value <= target.value,
+        "==" | "=" => (value - target.value).abs() < f64::EPSILON,
+        _ => return None,
+    })
+}
+
+/// Tabla comparativa entre varios reportes (columnas = reportes, filas = métricas).
+///
+/// `strategies` aporta, por estrategia vinculada, su nombre, su fitness SQX
+/// (IS/FS/OOS) y sus métricas del `.sqx`; `project_names` los nombres de los
+/// proyectos; `project_criteria` los criterios de aceptación de cada proyecto
+/// `.cfx` vinculado, que aparecen como columna de referencia SQX por métrica.
+///
+/// Basta con vincular la estrategia: el proyecto solo añade sus criterios.
+pub fn get_backtest_comparison<R: BacktestRepository>(
+    repo: &R,
+    result_ids: &[i64],
+    strategies: &HashMap<i64, SqxStrategySnapshot>,
+    project_names: &HashMap<i64, String>,
+    project_criteria: &HashMap<i64, Vec<String>>,
+) -> Result<BacktestComparison> {
+    let targets = repo.list_targets()?;
+
+    let mut results: Vec<BacktestResult> = Vec::new();
+    for id in result_ids {
+        if let Some(r) = repo.get(*id)? {
+            results.push(r);
+        }
+    }
+
+    let columns: Vec<ComparisonColumn> = results
+        .iter()
+        .map(|r| {
+            let label = format!(
+                "{} · {}",
+                format_timestamp(r.imported_at),
+                r.symbol.as_deref().unwrap_or("?")
+            );
+            let snapshot = r.strategy_id.and_then(|id| strategies.get(&id));
+            ComparisonColumn {
+                result_id: r.id,
+                label,
+                imported_at: r.imported_at,
+                symbol: r.symbol.clone(),
+                timeframe: r.timeframe.clone(),
+                strategy_name: snapshot.map(|s| s.name.clone()),
+                project_name: r
+                    .custom_project_id
+                    .and_then(|id| project_names.get(&id).cloned()),
+                verdict: r.verdict,
+                fitness_is: snapshot.and_then(|s| s.fitness_is),
+                fitness_fs: snapshot.and_then(|s| s.fitness_fs),
+                fitness_oos: snapshot.and_then(|s| s.fitness_oos),
+            }
+        })
+        .collect();
+
+    // Estrategias vinculadas (sin duplicados, en orden de aparición) con lo
+    // que SQX reportó de cada una: la referencia SQX de la comparativa.
+    let mut seen: Vec<i64> = Vec::new();
+    let mut sqx_strategies: Vec<SqxStrategyReference> = Vec::new();
+    for r in &results {
+        if let Some(sid) = r.strategy_id {
+            if !seen.contains(&sid) {
+                seen.push(sid);
+                if let Some(snap) = strategies.get(&sid) {
+                    sqx_strategies.push(SqxStrategyReference {
+                        strategy_id: sid,
+                        strategy_name: snap.name.clone(),
+                        fitness_is: snap.fitness_is,
+                        fitness_fs: snap.fitness_fs,
+                        fitness_oos: snap.fitness_oos,
+                        metrics: snap
+                            .metrics
+                            .iter()
+                            .map(|m| SqxMetricView {
+                                key: m.key.clone(),
+                                label: metric_label(&m.key).to_string(),
+                                value: m.value,
+                                raw: m.raw.clone(),
+                            })
+                            .collect(),
+                    });
+                }
+            }
+        }
+    }
+
+    // Orden de filas: claves canónicas primero, luego las extra.
+    let mut row_keys: Vec<String> = Vec::new();
+    for key in METRIC_KEYS {
+        if results.iter().any(|r| r.metrics.iter().any(|m| m.key == key)) {
+            row_keys.push(key.to_string());
+        }
+    }
+    for r in &results {
+        for m in &r.metrics {
+            if !row_keys.contains(&m.key) {
+                row_keys.push(m.key.clone());
+            }
+        }
+    }
+
+    // Criterio SQX por métrica resuelto desde los proyectos vinculados
+    // (primera coincidencia encontrada en los reportes comparados).
+    let mut criterion_by_metric: HashMap<String, String> = HashMap::new();
+    for r in &results {
+        if let Some(pid) = r.custom_project_id {
+            if let Some(criteria) = project_criteria.get(&pid) {
+                for c in criteria {
+                    if let Some(key) = criterion_metric_key(c) {
+                        criterion_by_metric
+                            .entry(key.to_string())
+                            .or_insert_with(|| c.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let marks_by_result: HashMap<i64, HashMap<String, bool>> = results
+        .iter()
+        .map(|r| {
+            let marks: HashMap<String, bool> = repo
+                .list_marks(r.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| (m.metric_key, m.is_good))
+                .collect();
+            (r.id, marks)
+        })
+        .collect();
+
+    let rows: Vec<ComparisonRow> = row_keys
+        .into_iter()
+        .map(|metric_key| {
+            let criterion: Option<String> = criterion_by_metric.get(&metric_key).cloned();
+            let cells: Vec<ComparisonCell> = results
+                .iter()
+                .map(|r| {
+                    let metric = r.metrics.iter().find(|m| m.key == metric_key);
+                    let value = metric.map(|m| m.value);
+                    let target = targets.iter().find(|t| t.metric_key == metric_key);
+                    ComparisonCell {
+                        value,
+                        raw: metric.map(|m| m.raw.clone()),
+                        is_good: marks_by_result
+                            .get(&r.id)
+                            .and_then(|m| m.get(&metric_key).copied()),
+                        meets_target: match (target, value) {
+                            (Some(t), Some(v)) => meets_target(t, v),
+                            _ => None,
+                        },
+                        meets_criterion: match (&criterion, value) {
+                            (Some(c), Some(v)) => evaluate_condition(c, v),
+                            _ => None,
+                        },
+                    }
+                })
+                .collect();
+
+            let best_index = best_cell_index(&cells, metric_is_lower_better(&metric_key));
+
+            ComparisonRow {
+                label: metric_label(&metric_key).to_string(),
+                metric_key,
+                cells,
+                best_index,
+                sqx_criterion: criterion,
+            }
+        })
+        .collect();
+
+    Ok(BacktestComparison {
+        columns,
+        rows,
+        targets,
+        sqx_strategies,
+    })
+}
+
+fn best_cell_index(cells: &[ComparisonCell], lower_better: bool) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for (i, cell) in cells.iter().enumerate() {
+        let Some(value) = cell.value else { continue };
+        best = Some(match best {
+            None => i,
+            Some(b) => {
+                let current = cells[b].value.unwrap_or(0.0);
+                if lower_better {
+                    if value < current { i } else { b }
+                } else if value > current {
+                    i
+                } else {
+                    b
+                }
+            }
+        });
+    }
+    best
+}
+
+fn format_timestamp(ts: i64) -> String {
+    let secs = ts.max(0) as u64;
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (h, m) = (rem / 3600, (rem % 3600) / 60);
+    format!("{days:02}·{h:02}:{m:02}")
+}
+
+/// Cambia el veredicto de un reporte.
+pub fn set_backtest_verdict<R: BacktestRepository>(
+    repo: &mut R,
+    result_id: i64,
+    verdict: Verdict,
+) -> Result<()> {
+    repo.set_verdict(result_id, verdict)
+}
+
+/// Guarda las notas del usuario sobre un reporte.
+pub fn set_backtest_notes<R: BacktestRepository>(
+    repo: &mut R,
+    result_id: i64,
+    notes: &str,
+) -> Result<()> {
+    repo.set_notes(result_id, notes)
+}
+
+/// Vincula (o desvincula) un reporte a una estrategia.
+pub fn link_backtest_strategy<R: BacktestRepository>(
+    repo: &mut R,
+    result_id: i64,
+    strategy_id: Option<i64>,
+) -> Result<()> {
+    repo.link_strategy(result_id, strategy_id)
+}
+
+/// Vincula (o desvincula) un reporte a un proyecto `.cfx`.
+pub fn link_backtest_project<R: BacktestRepository>(
+    repo: &mut R,
+    result_id: i64,
+    project_id: Option<i64>,
+) -> Result<()> {
+    repo.link_project(result_id, project_id)
+}
+
+/// Marca/desmarca una métrica de un reporte como buena/mala.
+/// `is_good = None` elimina la marca.
+pub fn mark_backtest_metric<R: BacktestRepository>(
+    repo: &mut R,
+    result_id: i64,
+    metric_key: &str,
+    is_good: Option<bool>,
+    note: Option<&str>,
+) -> Result<()> {
+    match is_good {
+        Some(good) => repo.upsert_mark(result_id, metric_key, good, note),
+        None => repo.remove_mark(result_id, metric_key),
+    }
+}
+
+/// Establece (o actualiza) un objetivo del usuario para una métrica.
+pub fn set_backtest_target<R: BacktestRepository>(
+    repo: &mut R,
+    metric_key: &str,
+    operator: &str,
+    value: f64,
+) -> Result<()> {
+    if !["<", "<=", ">", ">=", "=="].contains(&operator) {
+        return Err(Error::Message(format!("operador inválido: {operator}")));
+    }
+    repo.set_target(metric_key, operator, value)
+}
+
+/// Elimina un objetivo del usuario.
+pub fn remove_backtest_target<R: BacktestRepository>(
+    repo: &mut R,
+    metric_key: &str,
+) -> Result<()> {
+    repo.remove_target(metric_key)
+}
+
+/// Lista los objetivos del usuario.
+pub fn list_backtest_targets<R: BacktestRepository>(repo: &R) -> Result<Vec<BacktestTarget>> {
+    repo.list_targets()
+}
+
+/// Elimina el registro de un reporte (no toca el archivo físico).
+pub fn remove_backtest<R: BacktestRepository>(repo: &mut R, result_id: i64) -> Result<()> {
+    repo.remove(result_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1575,6 +2157,15 @@ mod tests {
         fn for_custom_project(&self, _project_id: i64) -> Result<Vec<Tag>> {
             Ok(Vec::new())
         }
+        fn add_to_backtest(&mut self, _tag_id: i64, _result_id: i64) -> Result<()> {
+            Ok(())
+        }
+        fn remove_from_backtest(&mut self, _tag_id: i64, _result_id: i64) -> Result<()> {
+            Ok(())
+        }
+        fn for_backtest(&self, _result_id: i64) -> Result<Vec<Tag>> {
+            Ok(Vec::new())
+        }
     }
 
     struct MemSourceRepo {
@@ -1773,6 +2364,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1825,6 +2420,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status,
             file_hash: None,
             file_size: None,
@@ -1885,6 +2484,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status,
             file_hash: None,
             file_size: None,
@@ -1938,6 +2541,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -1987,6 +2594,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: hash,
             file_size: None,
@@ -2045,6 +2656,10 @@ mod tests {
             global_sl: None,
             global_pt: None,
             logic_blocks: Vec::new(),
+            fitness_is: None,
+            fitness_fs: None,
+            fitness_oos: None,
+            sqx_metrics: Vec::new(),
             status: StrategyStatus::Unorganized,
             file_hash: None,
             file_size: None,
@@ -2108,6 +2723,10 @@ mod tests {
                 global_sl: None,
                 global_pt: None,
                 logic_blocks: Vec::new(),
+                fitness_is: None,
+                fitness_fs: None,
+                fitness_oos: None,
+                sqx_metrics: Vec::new(),
                 status: StrategyStatus::Unorganized,
                 file_hash: None,
                 file_size: None,
@@ -2628,5 +3247,364 @@ mod tests {
             detail.task_details[0].key_values,
             vec![("Símbolo".to_string(), "XAUUSD · H4".to_string())]
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Backtests
+    // -----------------------------------------------------------------------
+
+    #[derive(Default)]
+    struct MemBacktestRepo {
+        results: Vec<BacktestResult>,
+        marks: Vec<sqx_domain::backtest_result::BacktestMark>,
+        targets: Vec<BacktestTarget>,
+        next_id: i64,
+    }
+
+    impl BacktestRepository for MemBacktestRepo {
+        fn by_path(&self, file_path: &str) -> Result<Option<BacktestResult>> {
+            Ok(self
+                .results
+                .iter()
+                .find(|r| r.file_path == file_path)
+                .cloned())
+        }
+        fn by_hash(&self, file_hash: &str) -> Result<Option<BacktestResult>> {
+            Ok(self
+                .results
+                .iter()
+                .find(|r| r.file_hash.as_deref() == Some(file_hash))
+                .cloned())
+        }
+        fn insert(&mut self, result: &BacktestResult) -> Result<i64> {
+            let mut r = result.clone();
+            r.id = self.next_id;
+            self.next_id += 1;
+            self.results.push(r);
+            Ok(self.next_id - 1)
+        }
+        fn get(&self, id: i64) -> Result<Option<BacktestResult>> {
+            Ok(self.results.iter().find(|r| r.id == id).cloned())
+        }
+        fn list(&self) -> Result<Vec<BacktestResult>> {
+            Ok(self.results.clone())
+        }
+        fn remove(&mut self, id: i64) -> Result<()> {
+            self.results.retain(|r| r.id != id);
+            self.marks.retain(|m| m.result_id != id);
+            Ok(())
+        }
+        fn set_notes(&mut self, id: i64, notes: &str) -> Result<()> {
+            if let Some(r) = self.results.iter_mut().find(|r| r.id == id) {
+                r.notes = notes.to_string();
+            }
+            Ok(())
+        }
+        fn set_verdict(&mut self, id: i64, verdict: Verdict) -> Result<()> {
+            if let Some(r) = self.results.iter_mut().find(|r| r.id == id) {
+                r.verdict = verdict;
+            }
+            Ok(())
+        }
+        fn link_strategy(&mut self, id: i64, strategy_id: Option<i64>) -> Result<()> {
+            if let Some(r) = self.results.iter_mut().find(|r| r.id == id) {
+                r.strategy_id = strategy_id;
+            }
+            Ok(())
+        }
+        fn link_project(&mut self, id: i64, project_id: Option<i64>) -> Result<()> {
+            if let Some(r) = self.results.iter_mut().find(|r| r.id == id) {
+                r.custom_project_id = project_id;
+            }
+            Ok(())
+        }
+        fn upsert_mark(
+            &mut self,
+            result_id: i64,
+            metric_key: &str,
+            is_good: bool,
+            note: Option<&str>,
+        ) -> Result<()> {
+            self.marks
+                .retain(|m| !(m.result_id == result_id && m.metric_key == metric_key));
+            self.marks.push(sqx_domain::backtest_result::BacktestMark {
+                id: self.next_id,
+                result_id,
+                metric_key: metric_key.to_string(),
+                is_good,
+                note: note.map(|s| s.to_string()),
+                created_at: 0,
+            });
+            self.next_id += 1;
+            Ok(())
+        }
+        fn remove_mark(&mut self, result_id: i64, metric_key: &str) -> Result<()> {
+            self.marks
+                .retain(|m| !(m.result_id == result_id && m.metric_key == metric_key));
+            Ok(())
+        }
+        fn list_marks(
+            &self,
+            result_id: i64,
+        ) -> Result<Vec<sqx_domain::backtest_result::BacktestMark>> {
+            Ok(self
+                .marks
+                .iter()
+                .filter(|m| m.result_id == result_id)
+                .cloned()
+                .collect())
+        }
+        fn list_targets(&self) -> Result<Vec<BacktestTarget>> {
+            Ok(self.targets.clone())
+        }
+        fn set_target(&mut self, metric_key: &str, operator: &str, value: f64) -> Result<()> {
+            self.targets.retain(|t| t.metric_key != metric_key);
+            self.targets.push(BacktestTarget {
+                metric_key: metric_key.to_string(),
+                operator: operator.to_string(),
+                value,
+            });
+            Ok(())
+        }
+        fn remove_target(&mut self, metric_key: &str) -> Result<()> {
+            self.targets.retain(|t| t.metric_key != metric_key);
+            Ok(())
+        }
+        fn tag_names_for_backtests(
+            &self,
+        ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+            Ok(std::collections::HashMap::new())
+        }
+    }
+
+    fn sample_result(id: i64, net_profit: f64, pf: f64, dd: f64) -> BacktestResult {
+        use sqx_domain::backtest_result::{BacktestMetric, BacktestSource};
+        BacktestResult {
+            id,
+            strategy_id: None,
+            custom_project_id: None,
+            source: BacktestSource::Mt4,
+            symbol: Some("EURUSD".to_string()),
+            timeframe: Some("M15".to_string()),
+            model: None,
+            test_from: None,
+            test_to: None,
+            deposit: Some(10000.0),
+            metrics: vec![
+                BacktestMetric {
+                    key: "NET_PROFIT".into(),
+                    value: net_profit,
+                    raw: net_profit.to_string(),
+                },
+                BacktestMetric {
+                    key: "PROFIT_FACTOR".into(),
+                    value: pf,
+                    raw: pf.to_string(),
+                },
+                BacktestMetric {
+                    key: "MAXIMAL_DRAWDOWN".into(),
+                    value: dd,
+                    raw: dd.to_string(),
+                },
+            ],
+            raw_labels: vec![("Symbol".into(), "EURUSD".into())],
+            file_path: format!("C:\\Reports\\r{id}.html"),
+            file_name: format!("r{id}.html"),
+            file_hash: Some(format!("hash{id}")),
+            verdict: Verdict::Pending,
+            notes: String::new(),
+            imported_at: id,
+        }
+    }
+
+    #[test]
+    fn evaluate_criteria_checks_sqx_acceptance() {
+        let metrics = &sample_result(1, 1500.0, 1.2, 350.0).metrics;
+        let criteria: Vec<String> = vec![
+            "ProfitFactor > 1.1".into(),
+            "NetProfit > 1000".into(),
+            "MaxDrawdown < 300".into(),
+            "WFPctOfProfitableRuns > 70".into(),
+        ];
+        let evals = evaluate_criteria(&criteria, metrics);
+        assert_eq!(evals.len(), 4);
+        assert_eq!(evals[0].passes, Some(true));
+        assert_eq!(evals[1].passes, Some(true));
+        assert_eq!(evals[2].passes, Some(false));
+        assert_eq!(evals[3].passes, None); // no hay métrica mapeada
+    }
+
+    #[test]
+    fn comparison_highlights_best_and_marks() {
+        let mut repo = MemBacktestRepo::default();
+        repo.insert(&sample_result(0, 500.0, 1.1, 400.0)).unwrap();
+        repo.insert(&sample_result(0, 1200.0, 1.8, 200.0)).unwrap();
+        repo.insert(&sample_result(0, 900.0, 1.5, 300.0)).unwrap();
+        repo.set_target("PROFIT_FACTOR", ">", 1.5).unwrap();
+        repo.upsert_mark(1, "MAXIMAL_DRAWDOWN", false, None).unwrap();
+
+        let comp = get_backtest_comparison(
+            &repo,
+            &[0, 1, 2],
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(comp.columns.len(), 3);
+        assert_eq!(comp.rows.len(), 3);
+
+        let net = comp.rows.iter().find(|r| r.metric_key == "NET_PROFIT").unwrap();
+        assert_eq!(net.best_index, Some(1));
+        let dd = comp
+            .rows
+            .iter()
+            .find(|r| r.metric_key == "MAXIMAL_DRAWDOWN")
+            .unwrap();
+        assert_eq!(dd.best_index, Some(1));
+        // La marca mala del reporte id=1 (índice 1) aparece en su celda.
+        assert_eq!(dd.cells[1].is_good, Some(false));
+        assert_eq!(dd.cells[2].is_good, None);
+        // El target de ProfitFactor se evalúa en cada celda.
+        let pf = comp
+            .rows
+            .iter()
+            .find(|r| r.metric_key == "PROFIT_FACTOR")
+            .unwrap();
+        assert_eq!(pf.cells[0].meets_target, Some(false));
+        assert_eq!(pf.cells[1].meets_target, Some(true));
+    }
+
+    #[test]
+    fn comparison_evaluates_sqx_criterion_and_fitness() {
+        let mut repo = MemBacktestRepo::default();
+        let mut a = sample_result(0, 500.0, 1.1, 400.0);
+        a.custom_project_id = Some(7);
+        let mut b = sample_result(0, 900.0, 1.8, 300.0);
+        b.strategy_id = Some(3);
+        repo.insert(&a).unwrap();
+        repo.insert(&b).unwrap();
+
+        let empty_names = HashMap::new();
+        let strategies: HashMap<i64, SqxStrategySnapshot> = [(
+            3,
+            SqxStrategySnapshot {
+                name: "EMA XAU".to_string(),
+                fitness_is: Some(0.91),
+                fitness_fs: Some(0.95),
+                fitness_oos: Some(0.92),
+                metrics: vec![sqx_domain::backtest_result::BacktestMetric {
+                    key: "RECOVERY_FACTOR".into(),
+                    value: 47.87,
+                    raw: "47.87".into(),
+                }],
+            },
+        )]
+        .into_iter()
+        .collect();
+        let criteria: HashMap<i64, Vec<String>> =
+            [(7, vec!["ProfitFactor > 1.5".to_string()])]
+                .into_iter()
+                .collect();
+
+        let comp =
+            get_backtest_comparison(&repo, &[0, 1], &strategies, &empty_names, &criteria)
+                .unwrap();
+
+        // Fitness SQX de la estrategia vinculada viaja en la columna.
+        assert_eq!(comp.columns[0].fitness_is, None);
+        assert_eq!(comp.columns[1].fitness_is, Some(0.91));
+        assert_eq!(comp.columns[1].fitness_oos, Some(0.92));
+
+        // La referencia SQX incluye la estrategia con sus métricas del .sqx.
+        assert_eq!(comp.sqx_strategies.len(), 1);
+        assert_eq!(comp.sqx_strategies[0].strategy_id, 3);
+        assert_eq!(comp.sqx_strategies[0].strategy_name, "EMA XAU");
+        assert_eq!(
+            comp.sqx_strategies[0]
+                .metrics
+                .iter()
+                .find(|m| m.key == "RECOVERY_FACTOR")
+                .map(|m| m.value),
+            Some(47.87)
+        );
+
+        // El criterio SQX aparece en la fila y se evalúa por celda.
+        let pf = comp
+            .rows
+            .iter()
+            .find(|r| r.metric_key == "PROFIT_FACTOR")
+            .unwrap();
+        assert_eq!(pf.sqx_criterion.as_deref(), Some("ProfitFactor > 1.5"));
+        assert_eq!(pf.cells[0].meets_criterion, Some(false));
+        assert_eq!(pf.cells[1].meets_criterion, Some(true));
+
+        // Sin criterio para Net Profit: None en fila y celdas.
+        let net = comp.rows.iter().find(|r| r.metric_key == "NET_PROFIT").unwrap();
+        assert_eq!(net.sqx_criterion, None);
+        assert_eq!(net.cells[0].meets_criterion, None);
+    }
+
+    #[test]
+    fn import_dedupes_by_hash() {
+        struct MemFs;
+        impl FileSystemPort for MemFs {
+            fn walk_strategy_files(
+                &self,
+                _: &Path,
+                _: bool,
+            ) -> Result<Vec<std::path::PathBuf>> {
+                Ok(vec![])
+            }
+            fn walk_project_files(&self, _: &Path, _: bool) -> Result<Vec<std::path::PathBuf>> {
+                Ok(vec![])
+            }
+            fn read_bytes(&self, _: &Path) -> Result<Vec<u8>> {
+                Ok(b"<html>report</html>".to_vec())
+            }
+            fn meta(&self, _: &Path) -> Result<crate::ports::ScanFileMeta> {
+                Ok(crate::ports::ScanFileMeta {
+                    size: 0,
+                    modified_at: 0,
+                })
+            }
+            fn write_bytes(&self, _: &Path, _: &[u8]) -> Result<()> {
+                Ok(())
+            }
+        }
+        struct HashStub;
+        impl HasherPort for HashStub {
+            fn sha256_hex(&self, _: &[u8]) -> String {
+                "abc".into()
+            }
+        }
+        struct ParserStub;
+        impl MtReportParser for ParserStub {
+            fn parse(&self, _: &[u8]) -> Option<sqx_domain::backtest_result::ParsedBacktestReport> {
+                Some(sqx_domain::backtest_result::ParsedBacktestReport {
+                    source: sqx_domain::backtest_result::BacktestSource::Mt4,
+                    metrics: vec![sqx_domain::backtest_result::BacktestMetric {
+                        key: "PROFIT_FACTOR".into(),
+                        value: 1.5,
+                        raw: "1.5".into(),
+                    }],
+                    ..Default::default()
+                })
+            }
+        }
+        let mut repo = MemBacktestRepo::default();
+        let paths = vec!["C:\\r1.html".to_string(), "C:\\r2.html".to_string()];
+        let s = import_backtest_reports(
+            &MemFs,
+            &HashStub,
+            &ParserStub,
+            &mut repo,
+            &paths,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(s.added, 1); // mismo hash -> solo el primero entra
+        assert_eq!(s.skipped, 1);
     }
 }

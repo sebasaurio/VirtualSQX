@@ -35,6 +35,11 @@ function fmtSize(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Número corto (p.ej. fitness SQX 0..1). */
+function fmtNum(n: number): string {
+  return new Intl.NumberFormat("es", { maximumFractionDigits: 3 }).format(n);
+}
+
 const DIRECTION_LABEL: Record<string, string> = {
   LONG: "Long",
   SHORT: "Short",
@@ -168,6 +173,20 @@ export function StrategyDetailPanel({
               value={`${strategy.global_sl ?? 0} / ${strategy.global_pt ?? 0}`}
             />
           ) : null}
+          {(strategy.fitness_is != null ||
+            strategy.fitness_fs != null ||
+            strategy.fitness_oos != null) && (
+            <Row
+              label="Fitness SQX"
+              value={[
+                strategy.fitness_is != null ? `IS ${fmtNum(strategy.fitness_is)}` : null,
+                strategy.fitness_fs != null ? `FS ${fmtNum(strategy.fitness_fs)}` : null,
+                strategy.fitness_oos != null ? `OOS ${fmtNum(strategy.fitness_oos)}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
+          )}
           <Row label="Tamaño" value={fmtSize(strategy.file_size)} />
           <Row label="Creada" value={fmtDate(strategy.created_at)} />
           <Row label="Vista por última vez" value={fmtDate(strategy.last_seen_at)} />
@@ -191,6 +210,28 @@ export function StrategyDetailPanel({
                 </span>
               ))}
             </div>
+          </div>
+        )}
+
+{/* Datos SQX (del .sqx: fitness + métricas) */}
+        {strategy.sqx_metrics.length > 0 && (
+          <div className="mb-3">
+            <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted">
+              <Info className="h-3 w-3" />
+              Datos SQX
+            </div>
+            <dl className="space-y-0.5 rounded-md border border-border bg-surface-2/40 px-2.5 py-1.5 text-xs">
+              {strategy.sqx_metrics.map((m) => (
+                <div key={m.key} className="flex justify-between gap-2">
+                  <dt className="truncate text-muted" title={m.key}>
+                    {m.key === "RECOVERY_FACTOR" ? "Recovery Factor" : m.key.replace(/^SQX_/, "")}
+                  </dt>
+                  <dd className="shrink-0 tabular-nums text-foreground/90" title={m.key}>
+                    {m.raw}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
         )}
 
