@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::backtest_result::BacktestMetric;
 use crate::tags::Tag;
 use crate::virtual_folder::VirtualFolder;
 
@@ -98,6 +99,13 @@ pub struct Strategy {
     pub global_pt: Option<f64>,
     /// Bloques de lógica usados por la estrategia (firma de bloques).
     pub logic_blocks: Vec<String>,
+    /// Fitness que SQX reportó al generar la estrategia (0..1, del `settings.xml`).
+    pub fitness_is: Option<f64>,
+    pub fitness_fs: Option<f64>,
+    pub fitness_oos: Option<f64>,
+    /// Métricas que SQX guardó en el `.sqx` (blob `SQStats` del `settings.xml`).
+    /// `RecoveryFactor` usa la clave canónica; el resto lleva prefijo `SQX_`.
+    pub sqx_metrics: Vec<BacktestMetric>,
     pub status: StrategyStatus,
     pub file_hash: Option<FileHash>,
     pub file_size: Option<u64>,
@@ -127,6 +135,10 @@ pub struct StrategyMetadata {
     pub global_sl: Option<f64>,
     pub global_pt: Option<f64>,
     pub logic_blocks: Vec<String>,
+    pub fitness_is: Option<f64>,
+    pub fitness_fs: Option<f64>,
+    pub fitness_oos: Option<f64>,
+    pub sqx_metrics: Vec<BacktestMetric>,
 }
 
 /// Estrategia enriquecida con sus relaciones para la UI.

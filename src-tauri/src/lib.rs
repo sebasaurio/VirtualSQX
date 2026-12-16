@@ -7,11 +7,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use sqx_application::ports::{
-    CollectionRepository, CustomProjectFolderRepository, CustomProjectRepository,
-    DuplicateGroup, FolderWatcherPort, LibraryStats, SourceFolderRepository,
-    StrategyListItem, StrategyRepository, VirtualFolderRepository,
+    BacktestRepository, CollectionRepository, CustomProjectFolderRepository,
+    CustomProjectRepository, DuplicateGroup, FolderWatcherPort, LibraryStats,
+    SourceFolderRepository, StrategyListItem, StrategyRepository, TagRepository,
+    VirtualFolderRepository,
 };
-use sqx_application::use_cases::{self, AutoTag, ScanSummary};
+use sqx_application::use_cases::{self, AutoTag, BacktestImportSummary, ScanSummary};
+use sqx_domain::backtest_result::{BacktestTarget, Verdict};
 use sqx_domain::collections::Collection;
 use sqx_domain::custom_project::CustomProjectFolder;
 use sqx_domain::source_folder::SourceFolder;
@@ -19,9 +21,10 @@ use sqx_domain::strategy::StrategyStatus;
 use sqx_domain::tags::Tag;
 use sqx_domain::virtual_folder::VirtualFolder;
 use sqx_infrastructure::{
-    containing_folder, CfxParserImpl, NotifyFolderWatcher, Sha256Hasher, SqliteCollectionRepository,
-    SqliteCustomProjectFolderRepository, SqliteCustomProjectRepository, SqliteSourceFolderRepository,
-    SqliteStore, SqliteStrategyHistoryRepository, SqliteStrategyRepository, SqliteTagRepository,
+    containing_folder, CfxParserImpl, MtReportParserImpl, NotifyFolderWatcher, Sha256Hasher,
+    SqliteBacktestRepository, SqliteCollectionRepository, SqliteCustomProjectFolderRepository,
+    SqliteCustomProjectRepository, SqliteSourceFolderRepository, SqliteStore,
+    SqliteStrategyHistoryRepository, SqliteStrategyRepository, SqliteTagRepository,
     SqliteVirtualFolderRepository, SqxParserImpl, WindowsFileSystem,
 };
 use sqx_shared::Result;
@@ -804,6 +807,329 @@ fn is_watching_projects(state: State<'_, AppState>) -> Result<bool> {
     Ok(state.project_watcher.lock().unwrap().is_some())
 }
 
+// ---------------------------------------------------------------------------
+// Backtests (reportes de MetaTrader)
+// ---------------------------------------------------------------------------
+
+/// Construye los mapas de nombres de estrategias y proyectos para resolver los
+/// vínculos de los reportes de backtest.
+fn backtest_name_maps(
+    store: &mut SqliteStore,
+) -> (std::collections::HashMap<i64, String>, std::collections::HashMap<i64, String>) {
+    let strategy_names: std::collections::HashMap<i64, String> = {
+        let repo = SqliteStrategyRepository::new(store.conn());
+        repo.list(None, None)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| (s.id, s.display_name))
+            .collect()
+    };
+    let project_names: std::collections::HashMap<i64, String> = {
+        let repo = SqliteCustomProjectRepository::new(store.conn());
+        repo.list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (p.id, p.display_name))
+            .collect()
+    };
+    (strategy_names, project_names)
+}
+
+/// Construye la instantánea de cada estrategia (nombre, fitness SQX y
+/// métricas del `.sqx`) para la comparativa de backtests.
+fn backtest_strategy_snapshots(
+    store: &mut SqliteStore,
+) -> std::collections::HashMap<i64, sqx_application::ports::SqxStrategySnapshot> {
+    let repo = SqliteStrategyRepository::new(store.conn());
+    repo.list(None, None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| {
+            (
+                s.id,
+                sqx_application::ports::SqxStrategySnapshot {
+                    name: s.display_name,
+                    fitness_is: s.fitness_is,
+                    fitness_fs: s.fitness_fs,
+                    fitness_oos: s.fitness_oos,
+                    metrics: s.sqx_metrics,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Importa uno o más reportes HTML de backtest de MetaTrader.
+#[tauri::command]
+fn import_backtest_reports(
+    state: State<'_, AppState>,
+    file_paths: Vec<String>,
+    strategy_id: Option<i64>,
+    custom_project_id: Option<i64>,
+) -> Result<BacktestImportSummary> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::import_backtest_reports(
+        &WindowsFileSystem,
+        &Sha256Hasher,
+        &MtReportParserImpl,
+        &mut repo,
+        &file_paths,
+        strategy_id,
+        custom_project_id,
+    )
+}
+
+/// Lista los reportes de backtest con sus vínculos y tags.
+#[tauri::command]
+fn list_backtest_results(
+    state: State<'_, AppState>,
+) -> Result<Vec<sqx_application::ports::BacktestListItem>> {
+    let mut store = state.store.lock().unwrap();
+    let (strategy_names, project_names) = backtest_name_maps(&mut store);
+    let tags = {
+        let repo = SqliteBacktestRepository::new(store.conn());
+        repo.tag_names_for_backtests().unwrap_or_default()
+    };
+    let repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::list_backtest_items(&repo, &strategy_names, &project_names, &tags)
+}
+
+/// Criterios de aceptación de un proyecto `.cfx` (los "Criterios de
+/// aceptación" extraídos de sus tareas). Vacío si el proyecto no existe o el
+/// archivo ya no está en disco.
+fn project_acceptance_criteria(store: &mut SqliteStore, project_id: i64) -> Vec<String> {
+    let folder_id = {
+        let prepo = SqliteCustomProjectRepository::new(store.conn());
+        prepo.get(project_id).ok().flatten().map(|p| p.folder_id)
+    };
+    let folder_name = match folder_id {
+        Some(fid) => {
+            let frepo = SqliteCustomProjectFolderRepository::new(store.conn());
+            frepo
+                .get(fid)
+                .ok()
+                .flatten()
+                .map(|f| f.name)
+                .unwrap_or_else(|| fid.to_string())
+        }
+        None => project_id.to_string(),
+    };
+    let prepo = SqliteCustomProjectRepository::new(store.conn());
+    use_cases::get_custom_project_detail(
+        &prepo,
+        &folder_name,
+        &WindowsFileSystem,
+        &CfxParserImpl,
+        project_id,
+    )
+    .ok()
+    .flatten()
+    .map(|d| {
+        d.task_details
+            .iter()
+            .flat_map(|t| t.key_values.iter())
+            .filter(|(k, _)| k == "Criterios de aceptación")
+            .map(|(_, v)| v.clone())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Detalle de un reporte: marcas, tags y criterios del proyecto vinculado.
+#[tauri::command]
+fn get_backtest_detail(
+    state: State<'_, AppState>,
+    result_id: i64,
+) -> Result<Option<sqx_application::ports::BacktestDetail>> {
+    let mut store = state.store.lock().unwrap();
+    let (strategy_names, project_names) = backtest_name_maps(&mut store);
+
+    // Criterios de aceptación del proyecto `.cfx` vinculado (si hay).
+    let linked_project_id = {
+        let repo = SqliteBacktestRepository::new(store.conn());
+        repo.get(result_id)?.and_then(|r| r.custom_project_id)
+    };
+    let criteria = match linked_project_id {
+        Some(pid) => project_acceptance_criteria(&mut store, pid),
+        None => Vec::new(),
+    };
+
+    let tags: Vec<String> = {
+        let tag_repo = SqliteTagRepository::new(store.conn());
+        tag_repo
+            .for_backtest(result_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    };
+
+    let repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::get_backtest_detail(
+        &repo,
+        result_id,
+        &strategy_names,
+        &project_names,
+        tags,
+        criteria,
+    )
+}
+
+/// Elimina el registro de un reporte (no toca el archivo físico).
+#[tauri::command]
+fn remove_backtest_result(state: State<'_, AppState>, result_id: i64) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::remove_backtest(&mut repo, result_id)
+}
+
+/// Cambia el veredicto de un reporte (PENDING / APPROVED / REJECTED).
+#[tauri::command]
+fn set_backtest_verdict(
+    state: State<'_, AppState>,
+    result_id: i64,
+    verdict: String,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::set_backtest_verdict(&mut repo, result_id, Verdict::from_str(&verdict))
+}
+
+/// Guarda las notas del usuario sobre un reporte.
+#[tauri::command]
+fn set_backtest_notes(state: State<'_, AppState>, result_id: i64, notes: String) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::set_backtest_notes(&mut repo, result_id, &notes)
+}
+
+/// Vincula (o desvincula) un reporte a una estrategia.
+#[tauri::command]
+fn link_backtest_strategy(
+    state: State<'_, AppState>,
+    result_id: i64,
+    strategy_id: Option<i64>,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::link_backtest_strategy(&mut repo, result_id, strategy_id)
+}
+
+/// Vincula (o desvincula) un reporte a un proyecto `.cfx`.
+#[tauri::command]
+fn link_backtest_project(
+    state: State<'_, AppState>,
+    result_id: i64,
+    custom_project_id: Option<i64>,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::link_backtest_project(&mut repo, result_id, custom_project_id)
+}
+
+/// Marca/desmarca una métrica de un reporte como buena/mala (`is_good` None la quita).
+#[tauri::command]
+fn mark_backtest_metric(
+    state: State<'_, AppState>,
+    result_id: i64,
+    metric_key: String,
+    is_good: Option<bool>,
+    note: Option<String>,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::mark_backtest_metric(&mut repo, result_id, &metric_key, is_good, note.as_deref())
+}
+
+/// Añade un tag a un reporte (lo crea si no existe).
+#[tauri::command]
+fn add_backtest_tag(state: State<'_, AppState>, result_id: i64, name: String) -> Result<Tag> {
+    let mut store = state.store.lock().unwrap();
+    let mut tag_repo = SqliteTagRepository::new(store.conn());
+    use_cases::add_tag_to_backtest(&mut tag_repo, result_id, &name)
+}
+
+/// Quita un tag de un reporte (no borra el tag).
+#[tauri::command]
+fn remove_backtest_tag(state: State<'_, AppState>, result_id: i64, name: String) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut tag_repo = SqliteTagRepository::new(store.conn());
+    use_cases::remove_tag_from_backtest(&mut tag_repo, result_id, &name)
+}
+
+/// Tabla comparativa entre varios reportes, con el fitness SQX de las
+/// estrategias vinculadas y los criterios de aceptación de los proyectos
+/// `.cfx` vinculados como referencia SQX por métrica.
+#[tauri::command]
+fn get_backtest_comparison(
+    state: State<'_, AppState>,
+    result_ids: Vec<i64>,
+) -> Result<sqx_application::ports::BacktestComparison> {
+    let mut store = state.store.lock().unwrap();
+    let (_, project_names) = backtest_name_maps(&mut store);
+    let strategies = backtest_strategy_snapshots(&mut store);
+
+    // Proyectos `.cfx` vinculados a los reportes comparados (sin duplicados).
+    let linked_projects: Vec<i64> = {
+        let repo = SqliteBacktestRepository::new(store.conn());
+        let mut ids: Vec<i64> = result_ids
+            .iter()
+            .filter_map(|id| repo.get(*id).ok().flatten())
+            .filter_map(|r| r.custom_project_id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let mut project_criteria: std::collections::HashMap<i64, Vec<String>> =
+        std::collections::HashMap::new();
+    for pid in linked_projects {
+        let criteria = project_acceptance_criteria(&mut store, pid);
+        if !criteria.is_empty() {
+            project_criteria.insert(pid, criteria);
+        }
+    }
+
+    let repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::get_backtest_comparison(
+        &repo,
+        &result_ids,
+        &strategies,
+        &project_names,
+        &project_criteria,
+    )
+}
+
+/// Lista los objetivos del usuario por métrica.
+#[tauri::command]
+fn list_backtest_targets(state: State<'_, AppState>) -> Result<Vec<BacktestTarget>> {
+    let mut store = state.store.lock().unwrap();
+    let repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::list_backtest_targets(&repo)
+}
+
+/// Establece (o actualiza) un objetivo del usuario para una métrica.
+#[tauri::command]
+fn set_backtest_target(
+    state: State<'_, AppState>,
+    metric_key: String,
+    operator: String,
+    value: f64,
+) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::set_backtest_target(&mut repo, &metric_key, &operator, value)
+}
+
+/// Elimina un objetivo del usuario.
+#[tauri::command]
+fn remove_backtest_target(state: State<'_, AppState>, metric_key: String) -> Result<()> {
+    let mut store = state.store.lock().unwrap();
+    let mut repo = SqliteBacktestRepository::new(store.conn());
+    use_cases::remove_backtest_target(&mut repo, &metric_key)
+}
+
 /// Registra un evento de historial para una estrategia. Ignora errores
 /// (el historial nunca debe romper la operación principal).
 fn record_history(store: &mut SqliteStore, strategy_id: i64, action: &str, detail: Option<&str>) {
@@ -1448,6 +1774,21 @@ pub fn run() {
             reveal_custom_project_file,
             start_watching_projects,
             is_watching_projects,
+            import_backtest_reports,
+            list_backtest_results,
+            get_backtest_detail,
+            remove_backtest_result,
+            set_backtest_verdict,
+            set_backtest_notes,
+            link_backtest_strategy,
+            link_backtest_project,
+            mark_backtest_metric,
+            add_backtest_tag,
+            remove_backtest_tag,
+            get_backtest_comparison,
+            list_backtest_targets,
+            set_backtest_target,
+            remove_backtest_target,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

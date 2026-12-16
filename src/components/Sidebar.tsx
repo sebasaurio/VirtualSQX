@@ -3,6 +3,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import {
+  Activity,
   Boxes,
   Check,
   ChevronDown,
@@ -449,6 +450,9 @@ interface SidebarProps {
   projectFolders: CustomProjectFolder[];
   projectsCount: number;
   favoriteProjectsCount: number;
+  backtestsView: boolean;
+  onSelectBacktests: () => void;
+  backtestsCount: number;
   onAddProjectFolder: () => Promise<unknown>;
   onScanProjectFolder: (id: number) => void;
   onScanAllProjectFolders: () => void;
@@ -506,6 +510,9 @@ export function Sidebar({
   projectFolders,
   projectsCount,
   favoriteProjectsCount,
+  backtestsView,
+  onSelectBacktests,
+  backtestsCount,
   onAddProjectFolder,
   onScanProjectFolder,
   onScanAllProjectFolders,
@@ -946,6 +953,33 @@ export function Sidebar({
           >
             <Boxes className={`h-4 w-4 ${projectsView ? "text-accent" : "text-muted"}`} />
             <span className="min-w-0 flex-1 truncate">Todos los proyectos</span>
+          </div>
+        </div>
+
+        {/* Sección: Backtests */}
+        <div className="mt-5 border-t border-border pt-3">
+          <div className="mb-2 flex items-center gap-2 px-1">
+            <Activity className="h-4 w-4 text-accent" />
+            <span className="text-xs font-bold uppercase tracking-wider text-foreground/80">
+              Backtests
+            </span>
+          </div>
+
+          <div
+            onClick={onSelectBacktests}
+            className={`mb-2 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition ${
+              backtestsView
+                ? "bg-surface-2 text-accent"
+                : "text-foreground/80 hover:bg-surface-2"
+            }`}
+          >
+            <Activity className={`h-4 w-4 ${backtestsView ? "text-accent" : "text-muted"}`} />
+            <span className="min-w-0 flex-1 truncate">Reportes de MetaTrader</span>
+            {backtestsCount > 0 && (
+              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                {backtestsCount}
+              </span>
+            )}
           </div>
         </div>
 

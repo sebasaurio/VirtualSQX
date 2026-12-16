@@ -3407,11 +3407,13 @@ dependencies = [
 name = "sqx-infrastructure"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs",
  "log",
  "notify",
  "regex",
  "rusqlite",
+ "serde_json",
  "sha2",
  "sqx-application",
  "sqx-domain",

@@ -8,6 +8,8 @@ import { useDebouncedValue } from "./hooks/useDebouncedValue";
 import { usePersistedState } from "./hooks/usePersistedState";
 import { api } from "./lib/api";
 import { useUiStore } from "./store/ui";
+import { BacktestDetailPanel } from "./components/BacktestDetailPanel";
+import { BacktestsView } from "./components/BacktestsView";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { FacetFilters } from "./components/FacetFilters";
 import { OrphansView } from "./components/OrphansView";
@@ -33,6 +35,7 @@ import type {
   StrategyListItem,
   StrategyStatus,
   Tag,
+  Verdict,
   VirtualFolder,
 } from "./types";
 
@@ -51,6 +54,8 @@ export default function App() {
   const orphans = useUiStore((s) => s.orphans);
   const projectsView = useUiStore((s) => s.projectsView);
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
+  const backtestsView = useUiStore((s) => s.backtestsView);
+  const selectedBacktestId = useUiStore((s) => s.selectedBacktestId);
   const setFolderId = useUiStore((s) => s.setFolderId);
   const setCollectionId = useUiStore((s) => s.setCollectionId);
   const setRecent = useUiStore((s) => s.setRecent);
@@ -62,6 +67,8 @@ export default function App() {
   const setDuplicates = useUiStore((s) => s.setDuplicates);
   const setProjectsView = useUiStore((s) => s.setProjectsView);
   const setSelectedProjectId = useUiStore((s) => s.setSelectedProjectId);
+  const setBacktestsView = useUiStore((s) => s.setBacktestsView);
+  const setSelectedBacktestId = useUiStore((s) => s.setSelectedBacktestId);
   const debouncedSearch = useDebouncedValue(search);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [scanningAll, setScanningAll] = useState(false);
@@ -156,6 +163,11 @@ export default function App() {
     queryFn: api.listCustomProjects,
   });
 
+  const backtestsQuery = useQuery({
+    queryKey: ["backtest_results"],
+    queryFn: api.listBacktestResults,
+  });
+
   const strategiesQuery = useQuery({
     queryKey: [
       "strategies",
@@ -195,6 +207,9 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ["counts"] });
     queryClient.invalidateQueries({ queryKey: ["orphans"] });
     queryClient.invalidateQueries({ queryKey: ["facets"] });
+    queryClient.invalidateQueries({ queryKey: ["backtest_results"] });
+    queryClient.invalidateQueries({ queryKey: ["backtest_comparison"] });
+    queryClient.invalidateQueries({ queryKey: ["backtest_detail"] });
   };
 
   useEffect(() => {
@@ -529,6 +544,89 @@ export default function App() {
     onSuccess: invalidateProjects,
   });
 
+  const invalidateBacktests = () => {
+    queryClient.invalidateQueries({ queryKey: ["backtest_results"] });
+    queryClient.invalidateQueries({ queryKey: ["backtest_comparison"] });
+    queryClient.invalidateQueries({ queryKey: ["backtest_detail"] });
+  };
+
+  const importBacktestMutation = useMutation({
+    mutationFn: async () => {
+      const files = await api.pickReportFiles();
+      if (!files || files.length === 0) return null;
+      return api.importBacktestReports(files, null, null);
+    },
+    onSuccess: (summary) => {
+      if (!summary) return;
+      invalidateBacktests();
+      const msgs: string[] = [];
+      if (summary.added > 0) msgs.push(`${summary.added} reporte(s) importado(s).`);
+      if (summary.skipped > 0)
+        msgs.push(`${summary.skipped} ya estaban en la biblioteca (se omitieron).`);
+      for (const [path, reason] of summary.failed) {
+        msgs.push(`${path}: ${reason}`);
+      }
+      if (msgs.length > 0) window.alert(msgs.join("\n"));
+    },
+  });
+
+  const removeBacktestMutation = useMutation({
+    mutationFn: (resultId: number) => api.removeBacktestResult(resultId),
+    onSuccess: () => {
+      if (useUiStore.getState().selectedBacktestId != null) setSelectedBacktestId(null);
+      invalidateBacktests();
+    },
+  });
+
+  const backtestVerdictMutation = useMutation({
+    mutationFn: ({ id, verdict }: { id: number; verdict: Verdict }) =>
+      api.setBacktestVerdict(id, verdict),
+    onSuccess: invalidateBacktests,
+  });
+
+  const backtestNotesMutation = useMutation({
+    mutationFn: ({ id, notes }: { id: number; notes: string }) =>
+      api.setBacktestNotes(id, notes),
+    onSuccess: invalidateBacktests,
+  });
+
+  const linkBacktestStrategyMutation = useMutation({
+    mutationFn: ({ id, strategyId }: { id: number; strategyId: number | null }) =>
+      api.linkBacktestStrategy(id, strategyId),
+    onSuccess: invalidateBacktests,
+  });
+
+  const linkBacktestProjectMutation = useMutation({
+    mutationFn: ({ id, customProjectId }: { id: number; customProjectId: number | null }) =>
+      api.linkBacktestProject(id, customProjectId),
+    onSuccess: invalidateBacktests,
+  });
+
+  const markBacktestMetricMutation = useMutation({
+    mutationFn: ({
+      id,
+      metricKey,
+      isGood,
+    }: {
+      id: number;
+      metricKey: string;
+      isGood: boolean | null;
+    }) => api.markBacktestMetric(id, metricKey, isGood, null),
+    onSuccess: invalidateBacktests,
+  });
+
+  const addBacktestTagMutation = useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      api.addBacktestTag(id, name),
+    onSuccess: invalidateBacktests,
+  });
+
+  const removeBacktestTagMutation = useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      api.removeBacktestTag(id, name),
+    onSuccess: invalidateBacktests,
+  });
+
   const unorganizedCount =
     statsQuery.data?.by_status.find((c) => c.status === "UNORGANIZED")?.count ?? 0;
 
@@ -721,6 +819,12 @@ export default function App() {
             favoriteProjectsCount={
               projectsQuery.data?.filter((p) => p.project.is_favorite).length ?? 0
             }
+            backtestsView={backtestsView}
+            onSelectBacktests={() => {
+              setSelectedStrategyId(null);
+              setBacktestsView(true);
+            }}
+            backtestsCount={backtestsQuery.data?.length ?? 0}
             onAddProjectFolder={addProjectFolderMutation.mutateAsync}
             onScanProjectFolder={scanProjectFolderMutation.mutate}
             onScanAllProjectFolders={() => scanAllProjectFoldersMutation.mutate()}
@@ -833,15 +937,20 @@ export default function App() {
                 {(strategiesQuery.error as Error).message}
               </div>
             )}
+            {backtestsView && backtestsQuery.isError && (
+              <div className="mb-3 rounded-md border border-red-400/40 bg-red-400/10 px-3 py-2 text-sm text-red-400">
+                Error al cargar los reportes: {(backtestsQuery.error as Error).message}
+              </div>
+            )}
             <header className="mb-3 flex items-baseline justify-between">
               <h2 className="text-sm font-semibold">
-                {projectsView ? "Proyectos" : folderName}
+                {backtestsView ? "Backtests" : projectsView ? "Proyectos" : folderName}
                 {debouncedSearch && (
                   <span className="ml-2 font-normal text-muted">— «{debouncedSearch}»</span>
                 )}
               </h2>
               <div className="flex items-center gap-3">
-                {!duplicates && !orphans && !projectsView && (
+                {!duplicates && !orphans && !projectsView && !backtestsView && (
                   <button
                     onClick={toggleSelectMode}
                     className={`rounded-md px-2 py-1 text-xs transition ${
@@ -853,7 +962,7 @@ export default function App() {
                     {selectMode ? "Salir de selección" : "Seleccionar"}
                   </button>
                 )}
-                {folderId === null && !duplicates && !recent && !orphans && !projectsView && unorganizedCount > 0 && (
+                {folderId === null && !duplicates && !recent && !orphans && !projectsView && !backtestsView && unorganizedCount > 0 && (
                   <button
                     onClick={() => {
                       if (
@@ -872,7 +981,7 @@ export default function App() {
                     Borrar no organizadas ({unorganizedCount})
                   </button>
                 )}
-                {!duplicates && !projectsView && (
+                {!duplicates && !projectsView && !backtestsView && (
                   <SortControl
                     sortBy={sortBy}
                     sortDir={sortDir}
@@ -882,7 +991,7 @@ export default function App() {
                     }}
                   />
                 )}
-                {!duplicates && !projectsView && (
+                {!duplicates && !projectsView && !backtestsView && (
                   <button
                     onClick={exportCsv}
                     className="rounded-md px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-foreground"
@@ -891,7 +1000,7 @@ export default function App() {
                     <Download className="h-4 w-4" />
                   </button>
                 )}
-                {!duplicates && !projectsView && (
+                {!duplicates && !projectsView && !backtestsView && (
                   <div className="flex items-center rounded-md border border-border">
                     <button
                       onClick={() => setViewMode("grid")}
@@ -929,9 +1038,11 @@ export default function App() {
                   </div>
                 )}
                 <span className="text-xs text-muted">
-                  {projectsView
-                    ? `${projectsQuery.data?.length ?? "…"} proyectos`
-                    : duplicates
+                  {backtestsView
+                    ? `${backtestsQuery.data?.length ?? "…"} reportes`
+                    : projectsView
+                      ? `${projectsQuery.data?.length ?? "…"} proyectos`
+                      : duplicates
                       ? `${visibleGroups.reduce((a, g) => a + g.count, 0)} estrategias`
                       : orphans
                         ? `${visibleOrphans.length} huérfanos`
@@ -945,7 +1056,7 @@ export default function App() {
                 </span>
               </div>
             </header>
-            {selectMode && !duplicates && !projectsView && (
+            {selectMode && !duplicates && !projectsView && !backtestsView && (
               <div className="mb-3">
                 <SelectionToolbar
                   count={selectedIds.size}
@@ -963,7 +1074,7 @@ export default function App() {
                 />
               </div>
             )}
-            {!duplicates && !recent && !orphans && !projectsView && (
+            {!duplicates && !recent && !orphans && !projectsView && !backtestsView && (
               <div className="mb-3 space-y-2">
                 {viewMode !== "board" && (
                   <StatusFilter
@@ -985,7 +1096,19 @@ export default function App() {
                 )}
               </div>
             )}
-            {projectsView ? (
+            {backtestsView ? (
+              <BacktestsView
+                items={backtestsQuery.data ?? []}
+                search={debouncedSearch}
+                onOpenDetail={setSelectedBacktestId}
+                onImport={() => importBacktestMutation.mutate()}
+                importing={importBacktestMutation.isPending}
+                onRemove={(resultId) => removeBacktestMutation.mutate(resultId)}
+                onSetVerdict={(resultId, verdict) =>
+                  backtestVerdictMutation.mutate({ id: resultId, verdict })
+                }
+              />
+            ) : projectsView ? (
               <ProjectsView
                 items={projectsQuery.data ?? []}
                 search={debouncedSearch}
@@ -1079,6 +1202,28 @@ export default function App() {
               onSetNotes={(strategyId, notes) => notesMutation.mutate({ strategyId, notes })}
               onOpenFile={(filePath) => api.openStrategyFile(filePath)}
               onRevealFile={(filePath) => api.revealStrategyInExplorer(filePath)}
+            />
+          )}
+          {selectedBacktestId != null && (
+            <BacktestDetailPanel
+              resultId={selectedBacktestId}
+              strategies={items}
+              projects={projectsQuery.data ?? []}
+              onClose={() => setSelectedBacktestId(null)}
+              onSetVerdict={(id, verdict) => backtestVerdictMutation.mutate({ id, verdict })}
+              onSetNotes={(id, notes) => backtestNotesMutation.mutate({ id, notes })}
+              onLinkStrategy={(id, strategyId) =>
+                linkBacktestStrategyMutation.mutate({ id, strategyId })
+              }
+              onLinkProject={(id, customProjectId) =>
+                linkBacktestProjectMutation.mutate({ id, customProjectId })
+              }
+              onMark={(id, metricKey, isGood) =>
+                markBacktestMetricMutation.mutate({ id, metricKey, isGood })
+              }
+              onAddTag={(id, name) => addBacktestTagMutation.mutate({ id, name })}
+              onRemoveTag={(id, name) => removeBacktestTagMutation.mutate({ id, name })}
+              onRemove={(id) => removeBacktestMutation.mutate(id)}
             />
           )}
           {selectedProjectId != null && (

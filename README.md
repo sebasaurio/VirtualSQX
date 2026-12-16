@@ -45,6 +45,7 @@ MVP en construcción (V0.4). Funcionalidad actual:
 - **Estadísticas de biblioteca** (totales y por estado) y **exportar backup** de la base de datos.
 - **Exportar a CSV** la vista actual (con carpeta, tags, notas, estado, instrumento y broker).
 - **Vigilancia automática**: se re-escanea la carpeta afectada al detectar cambios en los archivos `.sqx` (con debounce), y la biblioteca se refresca sola.
+- **Backtests de MetaTrader**: importar reportes HTML del Strategy Tester (MT4/MT5), historial de resultados, tabla comparativa con objetivos por métrica, marcas bueno/malo y veredictos, y evaluación de criterios de aceptación del `.cfx` vinculado.
 - **Detección de duplicados**: vista que agrupa estrategias con el mismo contenido (mismo hash SHA-256) y **archiva en bloque** las copias sobrantes.
 - Vista **Unorganized**, **Recientes** (las 20 últimas abiertas) y **Huérfanos** (registros cuyo archivo ya no existe, con opción de quitar de la biblioteca) + búsqueda por nombre, símbolo o timeframe, **ordenación** por varios campos y **vista compacta en columnas** (toggle en el header).
 - **Exportar/importar el esquema de organización** (carpetas, colecciones y tags) en JSON, idempotente por nombre.
@@ -78,6 +79,38 @@ de "solo lectura": los archivos jamás se modifican salvo al restaurar/duplicar.
   detalle con pestañas Resumen / Pipeline / Historial / Notas.
 - El **panel izquierdo** está separado en dos secciones: **Estrategias** y
   **Proyectos**.
+
+### Backtests (reportes de MetaTrader)
+
+Sección **Backtests** para importar y comparar los reportes HTML que genera el
+**Strategy Tester de MetaTrader 4/5** («Save as Report»).
+
+- **Importación multi-archivo** de reportes `.html`/`.htm` con diálogo nativo,
+  deduplicación por hash de contenido y **historial cronológico** de todos los
+  reportes importados.
+- **Parser tolerante**: extrae los pares etiqueta→valor del HTML con alias en
+  inglés y español (MT4 y MT5), normaliza las métricas a claves canónicas y
+  resuelve números con separadores mixtos (p.ej. `1 234.56`, `5.432,10`).
+- **Vinculación manual** de cada reporte a una estrategia `.sqx` y/o a un
+  proyecto `.cfx` de la biblioteca (para enriquecer la comparativa).
+- **Tabla comparativa**: filas = métricas (Beneficio neto, Profit Factor,
+  Drawdown, Trades, etc.), columnas = reportes seleccionados con casillas,
+  resaltando el **mejor valor por fila** y el cumplimiento de **objetivos**
+  (`>`, `>=`, `<`, `<=`) editables por métrica. Se puede abrir **en grande**
+  (pantalla completa) para verla entera.
+- **Referencia SQX sin proyecto**: basta vincular la estrategia; la app lee del
+  `.sqx` su fitness (IS/FS/OOS) y sus métricas (blob `SQStats`: RecoveryFactor,
+  TotalMFE, drawdowns, úlcera…) y las muestra como referencia junto a los
+  reportes de MT.
+- **Columna SQX de referencia**: el fitness que SQX reportó para la estrategia
+  vinculada (IS/FS/OOS del `settings.xml` del `.sqx`, también visible en su
+  ficha) y el **criterio de aceptación del `.cfx` vinculado** por métrica
+  (p.ej. `ProfitFactor > 1.1`), con ✓/✗ por celda.
+- **Marcar bueno/malo** por métrica (manual, por reporte) y **evaluación
+  automática de los criterios de aceptación** del proyecto `.cfx` vinculado
+  (p.ej. `ProfitFactor > 1.1`) contra los números del reporte.
+- **Veredicto** por reporte (Sin evaluar / Aprobado / Rechazado), notas y tags
+  por reporte, y detalle lateral con todo lo extraído del HTML.
 
 Pendiente (roadmap):
 - Papelera.

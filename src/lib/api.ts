@@ -2,6 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type {
+  BacktestComparison,
+  BacktestDetail,
+  BacktestImportSummary,
+  BacktestListItem,
+  BacktestTarget,
   Collection,
   CollectionCount,
   CustomProject,
@@ -21,6 +26,7 @@ import type {
   StrategyStatus,
   Tag,
   VirtualFolder,
+  Verdict,
 } from "../types";
 
 /** Invoca un comando de Tauri y desnormaliza el error a un mensaje legible. */
@@ -287,4 +293,73 @@ export const api = {
   startWatchingProjects: () => call<void>("start_watching_projects"),
 
   isWatchingProjects: () => call<boolean>("is_watching_projects"),
+
+  importBacktestReports: (
+    filePaths: string[],
+    strategyId: number | null,
+    customProjectId: number | null,
+  ) =>
+    call<BacktestImportSummary>("import_backtest_reports", {
+      filePaths,
+      strategyId,
+      customProjectId,
+    }),
+
+  listBacktestResults: () => call<BacktestListItem[]>("list_backtest_results"),
+
+  getBacktestDetail: (resultId: number) =>
+    call<BacktestDetail | null>("get_backtest_detail", { resultId }),
+
+  removeBacktestResult: (resultId: number) =>
+    call<void>("remove_backtest_result", { resultId }),
+
+  setBacktestVerdict: (resultId: number, verdict: Verdict) =>
+    call<void>("set_backtest_verdict", { resultId, verdict }),
+
+  setBacktestNotes: (resultId: number, notes: string) =>
+    call<void>("set_backtest_notes", { resultId, notes }),
+
+  linkBacktestStrategy: (resultId: number, strategyId: number | null) =>
+    call<void>("link_backtest_strategy", { resultId, strategyId }),
+
+  linkBacktestProject: (resultId: number, customProjectId: number | null) =>
+    call<void>("link_backtest_project", { resultId, customProjectId }),
+
+  markBacktestMetric: (
+    resultId: number,
+    metricKey: string,
+    isGood: boolean | null,
+    note: string | null,
+  ) => call<void>("mark_backtest_metric", { resultId, metricKey, isGood, note }),
+
+  addBacktestTag: (resultId: number, name: string) =>
+    call<Tag>("add_backtest_tag", { resultId, name }),
+
+  removeBacktestTag: (resultId: number, name: string) =>
+    call<void>("remove_backtest_tag", { resultId, name }),
+
+  getBacktestComparison: (resultIds: number[]) =>
+    call<BacktestComparison>("get_backtest_comparison", { resultIds }),
+
+  listBacktestTargets: () => call<BacktestTarget[]>("list_backtest_targets"),
+
+  setBacktestTarget: (metricKey: string, operator: string, value: number) =>
+    call<void>("set_backtest_target", { metricKey, operator, value }),
+
+  removeBacktestTarget: (metricKey: string) =>
+    call<void>("remove_backtest_target", { metricKey }),
+
+  /** Pide uno o más reportes HTML de MetaTrader para importar. */
+  async pickReportFiles(): Promise<string[] | null> {
+    const picked = await open({
+      multiple: true,
+      filters: [
+        { name: "Reporte HTML de MetaTrader", extensions: ["html", "htm"] },
+        { name: "Todos los archivos", extensions: ["*"] },
+      ],
+      title: "Seleccionar reportes de backtest",
+    });
+    if (picked === null) return null;
+    return Array.isArray(picked) ? picked.map(String) : [String(picked)];
+  },
 };
