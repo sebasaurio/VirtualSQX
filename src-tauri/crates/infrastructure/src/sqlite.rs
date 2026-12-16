@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use sqx_application::ports::{
-    CollectionCount, CollectionRepository, CustomProjectFolderRepository,
-    CustomProjectCounts, CustomProjectRepository, DuplicateGroup, FolderCount, LibraryFacets,
-    LibraryStats,
+    CollectionCount, CollectionRepository, CustomProjectCounts, CustomProjectFolderRepository,
+    CustomProjectRepository, DuplicateGroup, FolderCount, LibraryFacets, LibraryStats,
     SourceFolderRepository, StatusCount, StrategyHistoryEntry, StrategyHistoryRepository,
     StrategyListItem, StrategyRepository, TagRepository, VirtualFolderRepository,
 };
@@ -444,14 +443,27 @@ impl StrategyRepository for SqliteStrategyRepository<'_> {
     fn set_status_batch(&mut self, ids: &[i64], status: StrategyStatus) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
-            let mut stmt =
-                tx.prepare("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id = ?3")?;
-            for id in ids {
-                stmt.execute(rusqlite::params![
-                    status.as_str(),
-                    sqx_application::use_cases::now_unix(),
-                    id
-                ])?;
+            let chunks = ids.chunks(400);
+            let status_str = status.as_str();
+            let now = sqx_application::use_cases::now_unix();
+
+            for chunk in chunks {
+                let params_len = chunk.len();
+                let mut sql = String::with_capacity(75 + params_len * 2);
+                sql.push_str("UPDATE strategies SET status = ?1, updated_at = ?2 WHERE id IN (");
+                let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(params_len + 2);
+                params.push(&status_str);
+                params.push(&now);
+                for (i, id) in chunk.iter().enumerate() {
+                    if i > 0 {
+                        sql.push(',');
+                    }
+                    sql.push('?');
+                    params.push(id);
+                }
+                sql.push(')');
+                let mut stmt = tx.prepare_cached(&sql)?;
+                stmt.execute(rusqlite::params_from_iter(params))?;
             }
         }
         tx.commit()?;
