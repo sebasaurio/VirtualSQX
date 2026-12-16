@@ -18,4 +18,12 @@ quick-xml = "0.41"
 notify = { workspace = true }
 
 [dev-dependencies]
+criterion = "0.8.2"
 tempfile = "3"
+[lib]
+name = "sqx_infrastructure"
+path = "src/lib.rs"
+
+[[bench]]
+name = "sqlite_bench"
+harness = false
