@@ -1352,7 +1352,10 @@ fn save_shared_repository_config(
     store.conn().execute(
         "UPDATE shared_repository_config SET hub_url = ?1 WHERE id = 1",
         rusqlite::params![url],
-    )?;
+    ).map_err(|e| {
+        log::error!("Error al guardar la configuración: {}", e);
+        sqx_shared::Error::Message("Error al guardar la configuración".to_string())
+    })?;
     let mut token = state.shared_api_token.lock().unwrap();
     if clear_token.unwrap_or(false) {
         token.clear();
